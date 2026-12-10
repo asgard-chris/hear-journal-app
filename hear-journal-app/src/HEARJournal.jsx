@@ -756,7 +756,9 @@ export default function HEARJournal() {
   const translation = (user && user.translation) || 'ESV';
   const boardOn = !!(user && user.board);
   // Who sees the Leaders tile: a facilitator (his own group) or a pastor/admin (all of them).
-  const leadsAnything = !!(user && (user.leadsGroup || user.role === 'admin' || user.role === 'pastor'));
+  // Same test the roster endpoint uses. Gating the tile on the group resolving
+  // meant a facilitator could end up with no tile and no explanation.
+  const leadsAnything = !!(user && (user.role === 'facilitator' || user.role === 'admin' || user.role === 'pastor'));
   const today = todayLocal();
   // Which challenge the man is looking at. Defaults to whatever is running,
   // or the next one coming up, and he can switch to any of them.
@@ -777,15 +779,20 @@ export default function HEARJournal() {
     window.scrollTo(0, 0);
   }, [view]);
 
-  // Site was added after these men signed up, so ask each one once.
+  // Two things were asked for after these men signed up: their site, and a
+  // fuller name. The original form asked only for a first name, which is why
+  // the roster is full of men called Chris. Ask each man once, together.
   useEffect(() => {
     if (!user || !user.token) return;
-    if (user.site || !Array.isArray(user.sites) || !user.sites.length) return;
-    if (readJSON(`hear:siteAsked:${String(user.email).toLowerCase()}`, false)) return;
-    writeJSON(`hear:siteAsked:${String(user.email).toLowerCase()}`, true);
+    const needsSite = !user.site && Array.isArray(user.sites) && user.sites.length > 0;
+    const needsName = !String(user.name || '').trim().includes(' ');
+    if (!needsSite && !needsName) return;
+    const slot = `hear:profileAsked:${String(user.email).toLowerCase()}`;
+    if (readJSON(slot, false)) return;
+    writeJSON(slot, true);
     setView('needSite');
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user && user.site, user && user.sites]);
+  }, [user && user.site, user && user.sites, user && user.name]);
 
   // A man doesn't put himself in a group — a facilitator does, without his
   // involvement. So the first time the app sees him in a different group, it
@@ -1720,6 +1727,7 @@ function GroupStrip({ user, onOpenBoard, onManage }) {
               {user.leadsGroup
                 ? `You lead it · ${g.size} ${g.size === 1 ? 'man' : 'men'}`
                 : `Led by ${g.facilitator || 'your facilitator'}`}
+              {g.meets ? ` · ${g.meets}` : ''}
             </span>
           </>
         ) : (
@@ -1787,10 +1795,10 @@ function LeadersScreen({ token, onBack, onAuthFail, onChanged }) {
     }
   };
 
-  const saveLabel = async (groupKey, label) => {
+  const saveLabel = async (groupKey, name, meets) => {
     setBusyKey(`label:${groupKey}`);
     try {
-      await api('roster', { method: 'POST', body: { action: 'label', groupKey, label }, token });
+      await api('roster', { method: 'POST', body: { action: 'label', groupKey, name, meets }, token });
       setFlash('Group details saved.');
       await load();
       if (onChanged) onChanged();
@@ -1891,29 +1899,48 @@ function LeadersScreen({ token, onBack, onAuthFail, onChanged }) {
         const isMine = g.key === me.myGroupKey;
         const canEdit = me.isAdmin || isMine;
         const editing = labelDraft && labelDraft.key === g.key;
+        const lim = g.limits || { name: 30, meets: 50 };
         return (
           <div key={g.key} style={{ marginBottom: 26 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 10 }}>
               <h2 className="display" style={{ fontSize: 28 }}>{g.name}</h2>
               <span className="muted" style={{ fontSize: 13, flex: 'none' }}>{g.members.length} {g.members.length === 1 ? 'man' : 'men'}</span>
             </div>
-            <p className="muted" style={{ fontSize: 14, marginBottom: 10 }}>
+            <p className="muted" style={{ fontSize: 14, marginBottom: g.meets ? 2 : 10 }}>
               Led by {g.facilitator}{isMine ? ' (you)' : ''}
             </p>
+            {g.meets && <p className="copper" style={{ fontSize: 14, marginBottom: 10 }}>{g.meets}</p>}
 
             {canEdit && (editing ? (
-              <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
-                <input className="field" style={{ flex: 1 }} maxLength={80} value={labelDraft.value} autoFocus
-                  onChange={(e) => setLabelDraft({ key: g.key, value: e.target.value })}
-                  placeholder="Tuesdays 6:30pm · my place" />
-                <button className="btn btn-primary btn-small" style={{ width: 'auto' }} disabled={busyKey === `label:${g.key}`}
-                  onClick={() => saveLabel(g.key, labelDraft.value)}>Save</button>
-                <button className="btn btn-ghost btn-small" style={{ width: 'auto' }} onClick={() => setLabelDraft(null)}>Cancel</button>
+              <div style={{ display: 'grid', gap: 8, marginBottom: 12 }}>
+                <label>
+                  <span className="label" style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <span>Group name</span>
+                    <span className="muted" style={{ fontSize: 12 }}>{labelDraft.name.length}/{lim.name}</span>
+                  </span>
+                  <input className="field" style={{ marginTop: 4 }} maxLength={lim.name} value={labelDraft.name} autoFocus
+                    onChange={(e) => setLabelDraft({ ...labelDraft, name: e.target.value })}
+                    placeholder={`${g.facilitator}’s group`} />
+                </label>
+                <label>
+                  <span className="label" style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <span>When and where you meet</span>
+                    <span className="muted" style={{ fontSize: 12 }}>{labelDraft.meets.length}/{lim.meets}</span>
+                  </span>
+                  <input className="field" style={{ marginTop: 4 }} maxLength={lim.meets} value={labelDraft.meets}
+                    onChange={(e) => setLabelDraft({ ...labelDraft, meets: e.target.value })}
+                    placeholder="Tuesdays 6:30pm · my place" />
+                </label>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button className="btn btn-primary btn-small" style={{ width: 'auto' }} disabled={busyKey === `label:${g.key}`}
+                    onClick={() => saveLabel(g.key, labelDraft.name, labelDraft.meets)}>Save</button>
+                  <button className="btn btn-ghost btn-small" style={{ width: 'auto' }} onClick={() => setLabelDraft(null)}>Cancel</button>
+                </div>
               </div>
             ) : (
               <button className="btn btn-ghost btn-small" style={{ width: 'auto', marginBottom: 12 }}
-                onClick={() => setLabelDraft({ key: g.key, value: g.label || '' })}>
-                {g.label ? 'Edit when and where' : 'Say when and where you meet'}
+                onClick={() => setLabelDraft({ key: g.key, name: g.groupName || '', meets: g.meets || '' })}>
+                {g.groupName || g.meets ? 'Edit name and meeting details' : 'Name this group and say when you meet'}
               </button>
             ))}
 
@@ -1973,7 +2000,7 @@ function ProfileScreen({ user, token, onDone, askSite }) {
       <h1 className="display" style={{ fontSize: 44, margin: '22px 0 4px' }}>{askSite ? 'One quick thing' : 'Your details'}</h1>
       <p className="muted" style={{ marginBottom: 24 }}>
         {askSite
-          ? 'We’ve added church sites so you see the Men’s events near you. Pick yours and you’re set.'
+          ? 'Two quick things since you signed up. Adding your last initial helps your facilitator find you, and your site means you see the Men’s events near you.'
           : 'Your journal stays private either way. This is only how you appear on the group board.'}
       </p>
 
@@ -1981,7 +2008,7 @@ function ProfileScreen({ user, token, onDone, askSite }) {
         <label>
           <span className="label">Name on your posts</span>
           <input className="field" style={{ marginTop: 6 }} value={name} onChange={(e) => setName(e.target.value)} placeholder="Chris G." />
-          <span className="muted" style={{ fontSize: 14 }}>First name and last initial works well — there’s more than one Mike.</span>
+          <span className="muted" style={{ fontSize: 14 }}>First name and last initial — there’s more than one Mike, and it’s how your facilitator finds you in the list.</span>
         </label>
 
         <div>
@@ -1992,6 +2019,7 @@ function ProfileScreen({ user, token, onDone, askSite }) {
               {user.leadsGroup
                 ? <p className="muted" style={{ fontSize: 14, marginTop: 4 }}>You lead this group — {group.size} {group.size === 1 ? 'man' : 'men'}. Manage it from Leaders on the home screen.</p>
                 : <p className="muted" style={{ fontSize: 14, marginTop: 4 }}>Led by {group.facilitator || 'your facilitator'}. You can post here and in Open Discussion.</p>}
+              {group.meets && <p className="copper" style={{ fontSize: 14, marginTop: 4 }}>{group.meets}</p>}
             </div>
           ) : (
             <p className="muted" style={{ fontSize: 14, marginTop: 8 }}>
@@ -2022,7 +2050,7 @@ function ProfileScreen({ user, token, onDone, askSite }) {
 }
 
 // ---------------------------------------------------------------------------
-// Welcome + sign in: the Field Guide cover is the hero
+// Welcome + sign in: the Brotherhood logo is the hero
 // ---------------------------------------------------------------------------
 function PinInput({ id, value, onChange, autoFocus }) {
   return (
@@ -2043,8 +2071,6 @@ function PinInput({ id, value, onChange, autoFocus }) {
 }
 
 function Welcome({ initialEmail, onSignedIn }) {
-  // The cover of whatever challenge is running, or coming up next.
-  const hero = defaultChallenge(todayLocal());
   const [step, setStep] = useState('email'); // email | pin | create
   const [email, setEmail] = useState(initialEmail || '');
   const [name, setName] = useState('');
@@ -2082,7 +2108,7 @@ function Welcome({ initialEmail, onSignedIn }) {
 
   const submitCreate = (ev) => {
     ev.preventDefault();
-    if (!name.trim()) { setError('Enter your first name.'); return; }
+    if (!name.trim()) { setError('Enter your name.'); return; }
     if (pin.length !== 4) { setError('Choose a 4-digit PIN.'); return; }
     if (pin !== pin2) { setError('The two PINs don’t match.'); return; }
     run(async () => {
@@ -2093,12 +2119,12 @@ function Welcome({ initialEmail, onSignedIn }) {
 
   return (
     <div style={{ minHeight: '100vh' }}>
-      <div style={{ maxWidth: 520, margin: '0 auto', position: 'relative' }}>
-        <img src={hero.cover} alt={`Heritage Brotherhood. ${hero.tagline} The Book of ${hero.title}.`} style={{ width: '100%', display: 'block' }} />
-        <div style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 120, background: 'linear-gradient(transparent, var(--ink))' }} />
+      {/* The Brotherhood, not whichever challenge happens to be running. */}
+      <div style={{ maxWidth: 520, margin: '0 auto', display: 'flex', justifyContent: 'center', padding: '56px 24px 20px' }}>
+        <Logo size={150} />
       </div>
       <div className="shell" style={{ paddingTop: 8, maxWidth: 520 }}>
-        <div className="ruled tracked" style={{ fontSize: 14, marginBottom: 18 }}>Heritage Brotherhood · H.E.A.R. Journal</div>
+        <div className="ruled tracked" style={{ fontSize: 14, marginBottom: 18 }}>Heritage Brotherhood</div>
 
         {step === 'email' && (
           <form onSubmit={submitEmail} noValidate style={{ display: 'grid', gap: 14 }}>
@@ -2129,8 +2155,9 @@ function Welcome({ initialEmail, onSignedIn }) {
           <form onSubmit={submitCreate} noValidate style={{ display: 'grid', gap: 14 }}>
             <p className="muted" style={{ fontSize: 15 }}>Setting up {email}</p>
             <label>
-              <span className="label">First name</span>
-              <input className="field" style={{ marginTop: 6 }} autoComplete="given-name" value={name} onChange={(e) => setName(e.target.value)} />
+              <span className="label">Your name</span>
+              <input className="field" style={{ marginTop: 6 }} autoComplete="name" placeholder="Chris G." value={name} onChange={(e) => setName(e.target.value)} />
+              <span className="muted" style={{ fontSize: 14 }}>First name and last initial — there’s more than one Mike, and it’s how your facilitator finds you.</span>
             </label>
             <label htmlFor="newpin">
               <span className="label">Choose a 4-digit PIN</span>
@@ -2147,7 +2174,6 @@ function Welcome({ initialEmail, onSignedIn }) {
           </form>
         )}
 
-        <p className="muted" style={{ fontSize: 14, textAlign: 'center', marginTop: 22 }}>Sept 20 – Dec 5, 2026 · Heritage Church Brotherhood</p>
       </div>
     </div>
   );
