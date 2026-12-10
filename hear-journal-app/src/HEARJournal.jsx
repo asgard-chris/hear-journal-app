@@ -1575,9 +1575,17 @@ function EventsScreen({ events, onBack }) {
               <div className="muted" style={{ fontSize: 14, marginTop: 5 }}>
                 {clockLabel(e.time)}{e.location ? ` · ${e.location}` : ''}
               </div>
-              {e.site && (
-                <span className="label copper" style={{ display: 'inline-block', marginTop: 8, border: '1px solid var(--line)', borderRadius: 2, fontSize: 12, letterSpacing: '0.1em', textTransform: 'uppercase', padding: '3px 7px' }}>{e.site}</span>
-              )}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
+                {e.site && (
+                  <span className="label copper" style={{ border: '1px solid var(--line)', borderRadius: 2, fontSize: 12, letterSpacing: '0.1em', textTransform: 'uppercase', padding: '3px 7px' }}>{e.site}</span>
+                )}
+                {e.url && (
+                  <a className="btn btn-ghost btn-small" href={e.url} target="_blank" rel="noreferrer"
+                    style={{ width: 'auto', textDecoration: 'none', padding: '6px 12px' }}>
+                    {e.linkLabel || 'Details'} ↗
+                  </a>
+                )}
+              </div>
             </div>
           </div>
         );
