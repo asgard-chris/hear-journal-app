@@ -8,12 +8,15 @@
 //        remove  { id }                      facilitator / admin only (soft delete)
 //        restore { id }                      facilitator / admin only
 //        flag    { id }                      any man in the group
-const { httpError, notion, queryAll, toRich, readProp, schema, readToken, handler, loadUser, canModerate, isAdmin, roomsFor, OPEN_GROUP, ALL_GROUPS } = require('./_lib');
+const { httpError, notion, queryAll, toRich, readProp, schema, readToken, handler, loadUser, canModerate, isAdmin, roomsFor, roomIdsFor, loadRoster, OPEN_GROUP, ALL_GROUPS } = require('./_lib');
 
 const NOTION_ID = /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i;
 const MAX_BODY = 4000;
 
 // Only links we can render or trust. Instagram opens in its own app.
+// Posts and board rows written before challenges existed belong to James.
+const LEGACY_CHALLENGE = 'james-2026';
+
 const VIDEO_HOSTS = /^(www\.|m\.)?(youtube\.com|youtu\.be|vimeo\.com|player\.vimeo\.com|instagram\.com|instagr\.am|loom\.com|drive\.google\.com|dropbox\.com)$/i;
 
 function cleanVideo(url) {
@@ -34,6 +37,8 @@ function toPost(page) {
     memberKey: readProp(page, 'Member Key') || '',
     author: readProp(page, 'Display Name') || 'A brother',
     group: readProp(page, 'Group') || '',
+    // Posts written before challenges existed belong to James.
+    challenge: (readProp(page, 'Challenge') || '').trim() || LEGACY_CHALLENGE,
     week: readProp(page, 'Week') || '',
     body: readProp(page, 'Body') || '',
     videoUrl: (page.properties['Video URL'] && page.properties['Video URL'].url) || '',
@@ -67,17 +72,34 @@ module.exports = handler(async (req) => {
   const s = await schema();
   const postsId = await board(s);
   const me = await loadUser(uid);
-  if (!me.group) throw httpError(403, 'You’re not in a small group yet. Ask your facilitator to add you.');
+  // Every man is in Open Discussion. A small group, if he is in one, is a second room.
+  const roster = await loadRoster();
+  const myRooms = roomIdsFor(me, roster);
+  const roomLabel = (id) => (roomsFor(me, roster).find((r) => r.id === id) || {}).name || id;
 
   if (req.method === 'GET') {
+    const challenge = String((req.query && req.query.challenge) || LEGACY_CHALLENGE);
+
+    // Every church-wide announcement in this challenge, newest first. Its own
+    // screen, reached from the megaphone in the header.
+    if (req.query && req.query.announcements === '1') {
+      const rows = await queryAll(postsId, { property: 'Group', rich_text: { equals: ALL_GROUPS } });
+      const live = rows.map(toPost)
+        .filter((p) => p.challenge === challenge && p.status !== 'Removed')
+        .sort((a, b) => b.created - a.created)
+        .slice(0, 50);
+      return { announcements: live, me: { key: me.key, name: me.name, isAdmin: isAdmin(me) } };
+    }
+
     const week = Number((req.query && req.query.week) || 0);
     if (!week) throw httpError(400, 'Which week?');
 
     // Small, cheap check the home screen uses to show the "new from Kip" alert
     if (req.query.summary === '1') {
-      const rows = await queryAll(postsId, { property: 'Week', number: { equals: week } });
+      const rows = (await queryAll(postsId, { property: 'Week', number: { equals: week } }))
+        .filter((p) => ((readProp(p, 'Challenge') || '').trim() || LEGACY_CHALLENGE) === challenge);
       const live = rows.map(toPost).filter((p) => p.status !== 'Removed');
-      const mine = live.filter((p) => p.announcement || roomsFor(me).includes(p.group));
+      const mine = live.filter((p) => p.announcement || myRooms.includes(p.group));
       const notes = mine.filter((p) => p.announcement).sort((a, b) => b.created - a.created);
       return {
         posts: mine.length,
@@ -88,7 +110,7 @@ module.exports = handler(async (req) => {
       };
     }
     const room = String((req.query && req.query.room) || OPEN_GROUP);
-    if (!roomsFor(me).includes(room)) throw httpError(403, 'That isn’t one of your groups.');
+    if (!myRooms.includes(room)) throw httpError(403, 'That isn’t one of your groups.');
     const pages = await queryAll(postsId, {
       and: [
         { property: 'Week', number: { equals: week } },
@@ -98,15 +120,16 @@ module.exports = handler(async (req) => {
         ] },
       ],
     });
-    const all = pages.map(toPost).sort((a, b) => a.created - b.created);
+    const all = pages.map(toPost).filter((p) => p.challenge === challenge).sort((a, b) => a.created - b.created);
     const visible = canModerate(me)
       ? all
       : all.filter((p) => p.status !== 'Removed' || p.memberKey === me.key);
     return {
       posts: visible.map((p) => (p.status === 'Removed' && p.memberKey === me.key && !canModerate(me)
         ? { ...p, body: '', videoUrl: '' } : p)),
-      me: { key: me.key, name: me.name, group: me.group, rooms: roomsFor(me), canModerate: canModerate(me), isAdmin: isAdmin(me) },
+      me: { key: me.key, name: me.name, rooms: roomsFor(me, roster), canModerate: canModerate(me), isAdmin: isAdmin(me) },
       room,
+      challenge,
     };
   }
 
@@ -122,15 +145,15 @@ module.exports = handler(async (req) => {
     const announce = !!req.body.announcement;
     if (announce && !isAdmin(me)) throw httpError(403, 'Only a pastor or admin can post to every group.');
     let room = announce ? ALL_GROUPS : String(req.body.room || OPEN_GROUP);
-    if (!announce && !roomsFor(me).includes(room)) throw httpError(403, 'You can post to Open Discussion or your own small group.');
+    if (!announce && !myRooms.includes(room)) throw httpError(403, 'You can post to Open Discussion or your own small group.');
 
     if (parentId) {
       const { post: parent } = await getPost(s, parentId);
       if (parent.announcement) {
         if (!parent.allowReplies) throw httpError(403, 'This announcement is read-only.');
         // Replies to a church-wide message stay inside the man's own room
-        room = roomsFor(me).includes(String(req.body.room || '')) ? String(req.body.room) : me.group;
-      } else if (!roomsFor(me).includes(parent.group)) {
+        room = myRooms.includes(String(req.body.room || '')) ? String(req.body.room) : OPEN_GROUP;
+      } else if (!myRooms.includes(parent.group)) {
         throw httpError(403, 'That post isn’t in one of your groups.');
       } else {
         room = parent.group;
@@ -139,10 +162,12 @@ module.exports = handler(async (req) => {
     const page = await notion('/pages', 'POST', {
       parent: { database_id: postsId },
       properties: {
-        [s.postsTitle]: { title: toRich(`${announce ? 'ANNOUNCEMENT' : room} · Week ${week} · ${me.name}`) },
+        // Readable in Notion: the room's name, not the facilitator key that identifies it
+        [s.postsTitle]: { title: toRich(`${announce ? 'ANNOUNCEMENT' : roomLabel(room)} · Week ${week} · ${me.name}`) },
         'Member Key': { rich_text: toRich(me.key) },
         'Display Name': { rich_text: toRich(me.name) },
         Group: { rich_text: toRich(room) },
+        Challenge: { rich_text: toRich(String(req.body.challenge || LEGACY_CHALLENGE).slice(0, 60)) },
         Week: { number: Number(week) },
         Body: { rich_text: toRich(body) },
         'Video URL': { url: videoUrl || null },
@@ -158,7 +183,7 @@ module.exports = handler(async (req) => {
   }
 
   const { post } = await getPost(s, req.body && req.body.id);
-  if (!post.announcement && !roomsFor(me).includes(post.group) && !isAdmin(me)) throw httpError(403, 'That post isn’t in one of your groups.');
+  if (!post.announcement && !myRooms.includes(post.group) && !isAdmin(me)) throw httpError(403, 'That post isn’t in one of your groups.');
   const mine = post.memberKey === me.key;
 
   if (action === 'edit') {
