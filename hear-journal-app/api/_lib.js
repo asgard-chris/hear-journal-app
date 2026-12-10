@@ -144,6 +144,9 @@ async function schema() {
   // fallback for the name so nothing set earlier is lost.
   if (!users.properties['Group Name']) addUsers2['Group Name'] = { rich_text: {} };
   if (!users.properties['Group Meets']) addUsers2['Group Meets'] = { rich_text: {} };
+  // The last day a man opened the app. Written at most once a day, so a leader
+  // can see who is drifting without this becoming a write on every page load.
+  if (!users.properties['Last Seen']) addUsers2['Last Seen'] = { date: {} };
   if (Object.keys(addUsers2).length) users = await notion(`/databases/${usersId}`, 'PATCH', { properties: addUsers2 });
 
   // Message board is optional: it only exists when NOTION_POSTS_DB is configured
@@ -201,6 +204,31 @@ async function schema() {
   return schemaCache;
 }
 
+// Today's date where the Brotherhood actually is, not wherever the function ran.
+function todayChicago() {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Chicago', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).format(new Date());
+}
+
+function readDate(page, name) {
+  const p = page.properties[name];
+  return (p && p.date && p.date.start) ? String(p.date.start).slice(0, 10) : '';
+}
+
+// Record that a man opened the app, but only once a day — this runs on every
+// profile refresh, and a write per page load would be absurd.
+async function touchLastSeen(page) {
+  const today = todayChicago();
+  if (readDate(page, 'Last Seen') === today) return;
+  try {
+    await notion(`/pages/${page.id}`, 'PATCH', { properties: { 'Last Seen': { date: { start: today } } } });
+    bustRoster();
+  } catch (e) {
+    // Never let a bookkeeping write stop a man signing in.
+  }
+}
+
 function roleOf(page, s) {
   const raw = String(
     (s && s.user.role && readProp(page, s.user.role))
@@ -249,6 +277,7 @@ async function loadRoster() {
     groupKey: (readProp(p, 'Small Group') || '').trim(),
     groupName: ((readProp(p, 'Group Name') || readProp(p, 'Group Label') || '')).trim(),
     meets: (readProp(p, 'Group Meets') || '').trim(),
+    lastSeen: readDate(p, 'Last Seen'),
     role: roleOf(p, s),
   })).filter((m) => m.key);
   const groups = men
@@ -259,7 +288,8 @@ async function loadRoster() {
       groupName: f.groupName,
       meets: f.meets,
       name: f.groupName || (f.name ? `${f.name}’s group` : 'Small group'),
-      members: men.filter((m) => m.groupKey === f.key).map((m) => ({ key: m.key, name: m.name, site: m.site })),
+      members: men.filter((m) => m.groupKey === f.key)
+        .map((m) => ({ key: m.key, name: m.name, site: m.site, lastSeen: m.lastSeen })),
     }))
     .sort((a, b) => a.name.localeCompare(b.name));
   rosterCache = { men, groups };
@@ -385,6 +415,6 @@ module.exports = {
   MAX_ATTEMPTS, LOCK_MINUTES, env, httpError, notion, queryAll, toRich, fromRich, readProp,
   schema, hashPin, checkPin, signToken, readToken, handler, newMemberKey, seal, unseal, encKey,
   loadUser, canModerate, isAdmin, isFacilitator, roomsFor, roomIdsFor, fromRich,
-  loadRoster, bustRoster, groupOf, roleOf,
+  loadRoster, bustRoster, groupOf, roleOf, todayChicago, readDate, touchLastSeen,
   GROUPS, OPEN_GROUP, ALL_GROUPS, FACILITATOR_ROLES,
 };

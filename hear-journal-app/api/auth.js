@@ -4,7 +4,7 @@
 const {
   MAX_ATTEMPTS, LOCK_MINUTES, httpError, notion, queryAll, toRich, readProp,
   schema, hashPin, checkPin, signToken, handler, newMemberKey, canModerate, readToken,
-  loadRoster, isFacilitator, OPEN_GROUP,
+  loadRoster, isFacilitator, touchLastSeen, OPEN_GROUP,
 } = require('./_lib');
 
 // What the app needs to know about a man beyond his name.
@@ -77,6 +77,7 @@ module.exports = handler(async (req) => {
     const { uid } = readToken(req);
     const s0 = await schema();
     const page = await notion(`/pages/${uid}`);
+    await touchLastSeen(page);
     const displayName0 = readProp(page, s0.user.title) || '';
     return { user: profileOf(s0, page, displayName0, readProp(page, s0.user.email) || '', await loadRoster()), board: !!s0.postsId };
   }

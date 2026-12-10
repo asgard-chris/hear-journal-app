@@ -48,6 +48,7 @@ module.exports = handler(async (req) => {
           key: m.key,
           name: m.name,
           site: m.site,
+          lastSeen: m.lastSeen,
           groupKey: g ? g.key : '',
           groupName: g ? g.name : '',
           leads: isFacilitator(m) ? (groupByKey(m.key) || {}).name || '' : '',
@@ -68,8 +69,12 @@ module.exports = handler(async (req) => {
       groups: roster.groups.map(publicGroup),
       men,
       // Only pastors and admins get the gap list — it's the whole point of the screen for them.
+      // Most recently active first: these are the men still showing up who
+      // nobody has picked up. Men never seen sort to the bottom.
       unassigned: admin
-        ? men.filter((m) => !m.groupKey && !m.leads).map((m) => ({ key: m.key, name: m.name, site: m.site }))
+        ? men.filter((m) => !m.groupKey && !m.leads)
+          .map((m) => ({ key: m.key, name: m.name, site: m.site, lastSeen: m.lastSeen }))
+          .sort((a, b) => (b.lastSeen || '').localeCompare(a.lastSeen || '') || a.name.localeCompare(b.name))
         : null,
     };
   }
