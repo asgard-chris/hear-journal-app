@@ -20,6 +20,11 @@ const james = {
   // Which blocks a week of this challenge carries. Drives what the week card shows.
   blocks: ['passage', 'theme', 'focus'],
   goal: 2, // the Field Guide check-in asks: did you journal at least twice?
+  // The gathering that closes the challenge, shown at the foot of the challenge screen.
+  closing: {
+    when: 'Saturday, Dec 5',
+    note: 'Final Brotherhood Challenge gathering. Celebrate, and encourage one another with the theme that shaped you most.',
+  },
   weeks: [
     { week: 1, start: '2026-09-20', end: '2026-09-26', phase: 'Big Picture Pass', passage: 'James 1–5', chapters: [1, 2, 3, 4, 5], theme: 'Faith that Works', focus: 'Identify what real, active faith looks like in your life.' },
     { week: 2, start: '2026-09-27', end: '2026-10-03', phase: 'Chapter by Chapter', passage: 'James 1', chapters: [1], theme: 'Trials & Discipline', focus: 'How God builds strength through pressure.' },
