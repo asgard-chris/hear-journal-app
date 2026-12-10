@@ -159,10 +159,28 @@ function toEvent(e) {
 
 async function loadFeed(url) {
   if (cache.events && Date.now() - cache.at < CACHE_MS) return cache.events;
-  const res = await fetch(url, { headers: { Accept: 'text/calendar, text/plain' } });
-  if (!res.ok) throw httpError(502, `The church calendar didn’t answer (${res.status}).`);
-  const text = await res.text();
-  if (!/BEGIN:VCALENDAR/i.test(text)) throw httpError(502, 'That calendar link didn’t return a calendar.');
+
+  // Some calendar hosts refuse a request with no User-Agent, so send one.
+  const res = await fetch(url, {
+    headers: {
+      Accept: 'text/calendar, text/plain, */*',
+      'User-Agent': 'HeritageBrotherhood/1.0 (calendar reader)',
+    },
+    redirect: 'follow',
+  });
+
+  const text = await res.text().catch(() => '');
+  if (!res.ok) {
+    throw httpError(502, `The church calendar answered ${res.status}. Check the feed link in CALENDAR_ICS_URL.`);
+  }
+  if (!text.trim()) {
+    throw httpError(502, 'The church calendar answered, but sent nothing back. The feed link may have been regenerated in Planning Center.');
+  }
+  if (!/BEGIN:VCALENDAR/i.test(text)) {
+    const kind = (res.headers.get('content-type') || 'unknown type').split(';')[0];
+    throw httpError(502, `That link returned ${kind}, not a calendar. It may be the Church Center page rather than the iCal feed.`);
+  }
+
   const events = parseIcs(text).filter((e) => e.status !== 'CANCELLED').map(toEvent);
   cache = { at: Date.now(), events };
   return events;
@@ -175,7 +193,13 @@ module.exports = handler(async (req) => {
   const url = process.env.CALENDAR_ICS_URL || '';
   if (!url) return { configured: false, events: [] };
 
-  const all = await loadFeed(url);
+  let all;
+  try {
+    all = await loadFeed(url);
+  } catch (e) {
+    // Configured but unreachable: the screen says so instead of the tile vanishing.
+    return { configured: true, events: [], error: e.message || 'Could not read the church calendar.' };
+  }
   const now = Date.now();
   const from = now - GRACE_HOURS * 3600 * 1000;
   const until = now + WINDOW_DAYS * 86400 * 1000;
