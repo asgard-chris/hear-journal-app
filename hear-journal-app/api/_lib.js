@@ -139,8 +139,11 @@ async function schema() {
   // Small Group holds the member key of the man's facilitator (blank = not in a group yet).
   if (!users.properties['Small Group']) addUsers2['Small Group'] = { rich_text: {} };
   if (!users.properties.Site) addUsers2.Site = { rich_text: {} };
-  // A facilitator's own description of when and where his group meets. He edits it in the app.
-  if (!users.properties['Group Label']) addUsers2['Group Label'] = { rich_text: {} };
+  // A facilitator names his own group and says when and where it meets. Both
+  // edited in the app. 'Group Label' is the older single field, read as a
+  // fallback for the name so nothing set earlier is lost.
+  if (!users.properties['Group Name']) addUsers2['Group Name'] = { rich_text: {} };
+  if (!users.properties['Group Meets']) addUsers2['Group Meets'] = { rich_text: {} };
   if (Object.keys(addUsers2).length) users = await notion(`/databases/${usersId}`, 'PATCH', { properties: addUsers2 });
 
   // Message board is optional: it only exists when NOTION_POSTS_DB is configured
@@ -217,8 +220,6 @@ async function loadUser(uid) {
     name: readProp(page, s.user.title) || '',
     // The facilitator's member key, or '' if he hasn't been put in a group yet.
     groupKey: (readProp(page, 'Small Group') || '').trim(),
-    // His own group's label, if he is himself a facilitator.
-    groupLabel: (readProp(page, 'Group Label') || '').trim(),
     role: roleOf(page, s),
   };
 }
@@ -246,7 +247,8 @@ async function loadRoster() {
     name: (readProp(p, s.user.title) || '').trim(),
     site: (readProp(p, 'Site') || '').trim(),
     groupKey: (readProp(p, 'Small Group') || '').trim(),
-    label: (readProp(p, 'Group Label') || '').trim(),
+    groupName: ((readProp(p, 'Group Name') || readProp(p, 'Group Label') || '')).trim(),
+    meets: (readProp(p, 'Group Meets') || '').trim(),
     role: roleOf(p, s),
   })).filter((m) => m.key);
   const groups = men
@@ -254,8 +256,9 @@ async function loadRoster() {
     .map((f) => ({
       key: f.key,
       facilitator: f.name,
-      label: f.label,
-      name: f.label || (f.name ? `${f.name}’s group` : 'Small group'),
+      groupName: f.groupName,
+      meets: f.meets,
+      name: f.groupName || (f.name ? `${f.name}’s group` : 'Small group'),
       members: men.filter((m) => m.groupKey === f.key).map((m) => ({ key: m.key, name: m.name, site: m.site })),
     }))
     .sort((a, b) => a.name.localeCompare(b.name));

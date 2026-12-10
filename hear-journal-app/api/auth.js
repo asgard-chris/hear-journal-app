@@ -31,7 +31,7 @@ function profileOf(s, page, name, email, roster) {
     canModerate: canModerate({ role }),
     leadsGroup: !!leads,
     group: shown
-      ? { key: shown.key, name: shown.name, label: shown.label, facilitator: shown.facilitator, size: shown.members.length }
+      ? { key: shown.key, name: shown.name, meets: shown.meets, facilitator: shown.facilitator, size: shown.members.length }
       : null,
     rooms: [{ id: OPEN_GROUP, name: OPEN_GROUP }].concat(mine ? [{ id: mine.key, name: mine.name }] : []),
     sites: SITES,

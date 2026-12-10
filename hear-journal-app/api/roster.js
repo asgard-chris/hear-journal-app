@@ -13,11 +13,19 @@ const {
   loadUser, loadRoster, bustRoster, isAdmin, isFacilitator,
 } = require('./_lib');
 
-const MAX_LABEL = 80;
+// Kept short so both fit the heading and subline on a phone without wrapping away.
+const MAX_NAME = 30;
+const MAX_MEETS = 50;
 
 function publicGroup(g) {
   return {
-    key: g.key, name: g.name, label: g.label, facilitator: g.facilitator, members: g.members,
+    key: g.key,
+    name: g.name,              // what to show: his chosen name, or "X's group"
+    groupName: g.groupName,    // what he actually typed, blank if he hasn't
+    meets: g.meets,
+    facilitator: g.facilitator,
+    members: g.members,
+    limits: { name: MAX_NAME, meets: MAX_MEETS },
   };
 }
 
@@ -56,7 +64,6 @@ module.exports = handler(async (req) => {
         isAdmin: admin,
         isFacilitator: facilitator,
         myGroupKey: mine ? mine.key : '',
-        myGroupLabel: mine ? mine.label : '',
       },
       groups: roster.groups.map(publicGroup),
       men,
@@ -70,17 +77,36 @@ module.exports = handler(async (req) => {
   if (req.method !== 'POST') throw httpError(405, 'Use GET or POST.');
   const action = String((req.body && req.body.action) || '');
 
-  // ---------- a facilitator describes his group
+  // ---------- a facilitator names his group and says when and where it meets
   if (action === 'label') {
-    const label = String((req.body && req.body.label) || '').trim().slice(0, MAX_LABEL);
     const wantKey = String((req.body && req.body.groupKey) || me.key).trim();
-    if (!admin && wantKey !== me.key) throw httpError(403, 'You can only rename your own group.');
+    if (!admin && wantKey !== me.key) throw httpError(403, 'You can only edit your own group.');
     const target = groupByKey(wantKey);
     if (!target) throw httpError(404, 'That group no longer exists.');
     const row = roster.men.find((m) => m.key === target.key);
-    await notion(`/pages/${row.id}`, 'PATCH', { properties: { 'Group Label': { rich_text: toRich(label) } } });
+
+    const props = {};
+    const body = req.body || {};
+    // Each field is written only when the caller sent it, so saving one
+    // doesn't wipe the other.
+    const groupName = body.name === undefined ? null : String(body.name || '').trim().slice(0, MAX_NAME);
+    const meets = body.meets === undefined ? null : String(body.meets || '').trim().slice(0, MAX_MEETS);
+    if (groupName !== null) props['Group Name'] = { rich_text: toRich(groupName) };
+    if (meets !== null) props['Group Meets'] = { rich_text: toRich(meets) };
+    if (!Object.keys(props).length) throw httpError(400, 'Nothing to change.');
+
+    await notion(`/pages/${row.id}`, 'PATCH', { properties: props });
     bustRoster();
-    return { ok: true, group: { key: target.key, label, name: label || `${target.facilitator}’s group` } };
+    const finalName = groupName !== null ? groupName : target.groupName;
+    return {
+      ok: true,
+      group: {
+        key: target.key,
+        groupName: finalName,
+        meets: meets !== null ? meets : target.meets,
+        name: finalName || `${target.facilitator}’s group`,
+      },
+    };
   }
 
   // ---------- put a man in a group, or take him out of one
