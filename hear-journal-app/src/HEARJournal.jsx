@@ -846,10 +846,11 @@ export default function HEARJournal() {
   const loadEvents = async (tok) => {
     try {
       const r = await api('events', { token: tok });
-      setEvents({ configured: !!r.configured, list: r.events || [], loaded: true });
+      setEvents({ configured: !!r.configured, list: r.events || [], error: r.error || '', loaded: true });
     } catch (e) {
       if (e.status === 401) { expireSession(); return; }
-      setEvents({ configured: false, list: [], loaded: true });
+      // Reachable but unhappy: still show the tile, and say so on the screen.
+      setEvents({ configured: true, list: [], error: e.offline ? 'You’re offline.' : (e.message || 'Could not reach the church calendar.'), loaded: true });
     }
   };
 
@@ -1465,7 +1466,9 @@ export default function HEARJournal() {
                 <span className="copper" style={{ display: 'flex' }}><TileIcon d={ICON_CAL} /></span>
                 <span>
                   <span className="display" style={{ fontSize: 23, lineHeight: 0.98, display: 'block' }}>Men’s<br />Events</span>
-                  {events.list.length > 0 && <span className="muted" style={{ fontSize: 13 }}>{events.list.length} coming up</span>}
+                  {events.error
+                    ? <span className="muted" style={{ fontSize: 13 }}>Not loading</span>
+                    : events.list.length > 0 && <span className="muted" style={{ fontSize: 13 }}>{events.list.length} coming up</span>}
                 </span>
               </button>
             )}
@@ -1570,7 +1573,15 @@ function EventsScreen({ events, onBack }) {
         </div>
       )}
 
-      {events.loaded && events.configured && list.length === 0 && (
+      {events.loaded && events.configured && events.error && (
+        <div className="panel panel-framed" style={{ padding: 20 }}>
+          <div className="label copper" style={{ fontSize: 13, marginBottom: 6 }}>The calendar didn’t load</div>
+          <p>{events.error}</p>
+          <p className="muted" style={{ fontSize: 14, marginTop: 8 }}>Your events are safe in Church Center — this is only the link into them.</p>
+        </div>
+      )}
+
+      {events.loaded && events.configured && !events.error && list.length === 0 && (
         <div className="panel" style={{ padding: 20 }}>
           <p>Nothing on the calendar yet.</p>
           <p className="muted" style={{ fontSize: 14, marginTop: 8 }}>New Men’s events appear here as they’re scheduled.</p>
