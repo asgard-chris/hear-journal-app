@@ -14,6 +14,9 @@ const NOTION_ID = /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]
 const MAX_BODY = 4000;
 
 // Only links we can render or trust. Instagram opens in its own app.
+// Posts and board rows written before challenges existed belong to James.
+const LEGACY_CHALLENGE = 'james-2026';
+
 const VIDEO_HOSTS = /^(www\.|m\.)?(youtube\.com|youtu\.be|vimeo\.com|player\.vimeo\.com|instagram\.com|instagr\.am|loom\.com|drive\.google\.com|dropbox\.com)$/i;
 
 function cleanVideo(url) {
@@ -34,6 +37,8 @@ function toPost(page) {
     memberKey: readProp(page, 'Member Key') || '',
     author: readProp(page, 'Display Name') || 'A brother',
     group: readProp(page, 'Group') || '',
+    // Posts written before challenges existed belong to James.
+    challenge: (readProp(page, 'Challenge') || '').trim() || LEGACY_CHALLENGE,
     week: readProp(page, 'Week') || '',
     body: readProp(page, 'Body') || '',
     videoUrl: (page.properties['Video URL'] && page.properties['Video URL'].url) || '',
@@ -70,12 +75,26 @@ module.exports = handler(async (req) => {
   if (!me.group) throw httpError(403, 'You’re not in a small group yet. Ask your facilitator to add you.');
 
   if (req.method === 'GET') {
+    const challenge = String((req.query && req.query.challenge) || LEGACY_CHALLENGE);
+
+    // Every church-wide announcement in this challenge, newest first. Its own
+    // screen, reached from the megaphone in the header.
+    if (req.query && req.query.announcements === '1') {
+      const rows = await queryAll(postsId, { property: 'Group', rich_text: { equals: ALL_GROUPS } });
+      const live = rows.map(toPost)
+        .filter((p) => p.challenge === challenge && p.status !== 'Removed')
+        .sort((a, b) => b.created - a.created)
+        .slice(0, 50);
+      return { announcements: live, me: { key: me.key, name: me.name, isAdmin: isAdmin(me) } };
+    }
+
     const week = Number((req.query && req.query.week) || 0);
     if (!week) throw httpError(400, 'Which week?');
 
     // Small, cheap check the home screen uses to show the "new from Kip" alert
     if (req.query.summary === '1') {
-      const rows = await queryAll(postsId, { property: 'Week', number: { equals: week } });
+      const rows = (await queryAll(postsId, { property: 'Week', number: { equals: week } }))
+        .filter((p) => ((readProp(p, 'Challenge') || '').trim() || LEGACY_CHALLENGE) === challenge);
       const live = rows.map(toPost).filter((p) => p.status !== 'Removed');
       const mine = live.filter((p) => p.announcement || roomsFor(me).includes(p.group));
       const notes = mine.filter((p) => p.announcement).sort((a, b) => b.created - a.created);
@@ -98,7 +117,7 @@ module.exports = handler(async (req) => {
         ] },
       ],
     });
-    const all = pages.map(toPost).sort((a, b) => a.created - b.created);
+    const all = pages.map(toPost).filter((p) => p.challenge === challenge).sort((a, b) => a.created - b.created);
     const visible = canModerate(me)
       ? all
       : all.filter((p) => p.status !== 'Removed' || p.memberKey === me.key);
@@ -107,6 +126,7 @@ module.exports = handler(async (req) => {
         ? { ...p, body: '', videoUrl: '' } : p)),
       me: { key: me.key, name: me.name, group: me.group, rooms: roomsFor(me), canModerate: canModerate(me), isAdmin: isAdmin(me) },
       room,
+      challenge,
     };
   }
 
@@ -143,6 +163,7 @@ module.exports = handler(async (req) => {
         'Member Key': { rich_text: toRich(me.key) },
         'Display Name': { rich_text: toRich(me.name) },
         Group: { rich_text: toRich(room) },
+        Challenge: { rich_text: toRich(String(req.body.challenge || LEGACY_CHALLENGE).slice(0, 60)) },
         Week: { number: Number(week) },
         Body: { rich_text: toRich(body) },
         'Video URL': { url: videoUrl || null },

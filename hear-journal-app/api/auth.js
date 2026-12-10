@@ -13,8 +13,14 @@ function profileOf(s, page, name, email) {
   const raw = String((page ? readProp(page, 'Small Group') : '') || '').trim();
   const group = GROUPS.includes(raw) ? raw : OPEN_GROUP; // a retired or unknown group falls back to the open room
   const role = roleRaw.toLowerCase();
-  return { name, email, group, role, canModerate: canModerate({ role }), groups: GROUPS };
+  const siteRaw = String((page ? readProp(page, 'Site') : '') || '').trim();
+  const site = SITES.includes(siteRaw) ? siteRaw : '';
+  return { name, email, group, role, site, canModerate: canModerate({ role }), groups: GROUPS, sites: SITES };
 }
+
+// The church sites. Blank means the man hasn't been asked yet, which is what
+// makes the app prompt him at sign-in.
+const SITES = ['Barrington', 'Lake Zurich', 'Round Lake', 'n/a'];
 
 const cleanEmail = (e) => String(e || '').trim().toLowerCase();
 
@@ -38,6 +44,11 @@ module.exports = handler(async (req) => {
     if (newGroup) {
       if (!GROUPS.includes(newGroup)) throw httpError(400, 'Pick one of the listed groups.');
       props['Small Group'] = { rich_text: toRich(newGroup) };
+    }
+    const newSite = String((req.body && req.body.site) || '').trim();
+    if (newSite) {
+      if (!SITES.includes(newSite)) throw httpError(400, 'Pick one of the listed sites.');
+      props.Site = { rich_text: toRich(newSite) };
     }
     if (!Object.keys(props).length) throw httpError(400, 'Nothing to change.');
     const page = await notion(`/pages/${uid}`, 'PATCH', { properties: props });

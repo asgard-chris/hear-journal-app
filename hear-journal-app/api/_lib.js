@@ -78,6 +78,8 @@ function readProp(page, name) {
     case 'title': return fromRich(p.title);
     case 'rich_text': return fromRich(p.rich_text);
     case 'number': return p.number;
+    case 'checkbox': return p.checkbox;
+    case 'url': return p.url;
     case 'email': return p.email;
     case 'date': return p.date ? p.date.start : null;
     case 'relation': return (p.relation || []).map((r) => r.id);
@@ -113,6 +115,14 @@ async function schema() {
   if (!entries.properties['Member Key']) addEntries['Member Key'] = { rich_text: {} };
   if (!entries.properties.Week) addEntries.Week = { number: {} };
   if (!entries.properties.Passage) addEntries.Passage = { rich_text: {} };
+  // Which challenge a row belongs to. Rows written before challenges existed
+  // have no value and are read as James — see LEGACY_CHALLENGE in entries.js.
+  if (!entries.properties.Challenge) addEntries.Challenge = { rich_text: {} };
+  // 'entry' (a H.E.A.R. entry) or 'step' (a take-one-step checkmark and note).
+  // Blank means 'entry', so nothing already in the table has to be touched.
+  if (!entries.properties.Kind) addEntries.Kind = { rich_text: {} };
+  if (!entries.properties['Step Done']) addEntries['Step Done'] = { checkbox: {} };
+  if (!entries.properties['Step Note']) addEntries['Step Note'] = { rich_text: {} };
   if (!findProp(entries.properties, (k, p) => p.type === 'date')) addEntries['Date Created'] = { date: {} };
   const heard = { Highlight: 'Highlight (H)', Explain: 'Explain (E)', Apply: 'Apply (A)', Respond: 'Respond (R)' };
   Object.entries(heard).forEach(([word, full]) => {
@@ -120,11 +130,12 @@ async function schema() {
   });
   if (Object.keys(addEntries).length) entries = await notion(`/databases/${entriesId}`, 'PATCH', { properties: addEntries });
 
-  // Users also carry small-group assignment (set by hand in Notion)
-  if (!users.properties['Small Group']) {
-    const add = { 'Small Group': { rich_text: {} } };
-    users = await notion(`/databases/${usersId}`, 'PATCH', { properties: add });
-  }
+  // Users also carry small-group assignment (set by hand in Notion) and the
+  // church site the man attends (chosen by him at sign-up).
+  const addUsers2 = {};
+  if (!users.properties['Small Group']) addUsers2['Small Group'] = { rich_text: {} };
+  if (!users.properties.Site) addUsers2.Site = { rich_text: {} };
+  if (Object.keys(addUsers2).length) users = await notion(`/databases/${usersId}`, 'PATCH', { properties: addUsers2 });
 
   // Message board is optional: it only exists when NOTION_POSTS_DB is configured
   const postsId = process.env.NOTION_POSTS_DB || null;
@@ -136,6 +147,7 @@ async function schema() {
       'Member Key': { rich_text: {} },
       'Display Name': { rich_text: {} },
       Group: { rich_text: {} },
+      Challenge: { rich_text: {} },
       Week: { number: {} },
       Body: { rich_text: {} },
       'Video URL': { url: {} },
