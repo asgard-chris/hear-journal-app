@@ -134,10 +134,10 @@ function loadEntries(email) {
   return list;
 }
 
-const blankEntry = (track, weekNum, ch) => {
+const blankEntry = (weekNum, ch) => {
   const date = todayLocal();
   const wk = weekByNumber(ch, weekNum) || weekOf(ch, date);
-  const onPlan = track === 'challenge' && wk && !wk.pause;
+  const onPlan = wk && !wk.pause;
   return {
     id: '',
     date,
@@ -153,7 +153,7 @@ const blankEntry = (track, weekNum, ch) => {
 
 const STEPS = [
   { key: 'highlight', letter: 'H', name: 'Highlight', prompt: 'Write down the verse(s) that stood out.', placeholder: 'Copy the verse that grabbed you, with its reference.' },
-  { key: 'explain', letter: 'E', name: 'Explain', prompt: 'What does it mean in context? What’s happening here? Who’s involved?', placeholder: 'Summarize what James is saying and why.' },
+  { key: 'explain', letter: 'E', name: 'Explain', prompt: 'What does it mean in context? What’s happening here? Who’s involved?', placeholder: 'Summarize what the passage is saying, and why.' },
   { key: 'apply', letter: 'A', name: 'Apply', prompt: 'How does this change how I live as a man? How does it shape my faith, work, family, and relationships?', placeholder: 'Be specific. What will you do differently this week?' },
   { key: 'respond', letter: 'R', name: 'Respond', prompt: 'Write a prayer or commitment to God based on what you learned.', placeholder: 'Lord, …' },
 ];
@@ -735,7 +735,7 @@ export default function HEARJournal() {
   const [view, setView] = useState(() => {
     const u = readJSON(USER_KEY, null);
     if (!u || !u.token) return 'welcome';
-    return u.track ? 'home' : 'track';
+    return 'home';
   });
   const [draft, setDraft] = useState(null);
   const [openId, setOpenId] = useState(null);
@@ -774,13 +774,13 @@ export default function HEARJournal() {
 
   // Site was added after these men signed up, so ask each one once.
   useEffect(() => {
-    if (!user || !user.token || !user.track) return;
+    if (!user || !user.token) return;
     if (user.site || !Array.isArray(user.sites) || !user.sites.length) return;
     if (readJSON(`hear:siteAsked:${String(user.email).toLowerCase()}`, false)) return;
     writeJSON(`hear:siteAsked:${String(user.email).toLowerCase()}`, true);
     setView('needSite');
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user && user.site, user && user.sites, user && user.track]);
+  }, [user && user.site, user && user.sites]);
 
   const sorted = useMemo(
     () => [...entries].sort((a, b) => (b.date === a.date ? (b.created || 0) - (a.created || 0) : b.date.localeCompare(a.date))),
@@ -927,7 +927,7 @@ export default function HEARJournal() {
 
   // ---- actions
   const startNew = (num) => {
-    setDraft(blankEntry(user.track, typeof num === 'number' ? num : undefined, challenge));
+    setDraft(blankEntry(typeof num === 'number' ? num : undefined, challenge));
     setView('form');
   };
 
@@ -1041,38 +1041,12 @@ export default function HEARJournal() {
         onSignedIn={(serverUser, tok, boardEnabled) => {
           const prior = readJSON(USER_KEY, null);
           const keep = prior && prior.email === serverUser.email ? prior : {};
-          const u = { track: null, translation: 'ESV', ...keep, name: serverUser.name, email: serverUser.email, token: tok, group: serverUser.group || '', groups: serverUser.groups || [], site: serverUser.site || '', sites: serverUser.sites || [], role: serverUser.role || '', canModerate: !!serverUser.canModerate, board: boardEnabled };
+          const u = { translation: 'ESV', ...keep, name: serverUser.name, email: serverUser.email, token: tok, group: serverUser.group || '', groups: serverUser.groups || [], site: serverUser.site || '', sites: serverUser.sites || [], role: serverUser.role || '', canModerate: !!serverUser.canModerate, board: boardEnabled };
           saveUser(u);
           setEntries(loadEntries(u.email));
-          setView(u.track ? 'home' : 'track');
+          setView('home');
         }}
       />
-    );
-  }
-
-  // =========================================================================
-  // TRACK CHOICE
-  // =========================================================================
-  if (view === 'track') {
-    const choose = (track) => {
-      saveUser({ ...user, track });
-      setView('home');
-    };
-    return (
-      <div className="shell">
-        <div style={{ display: 'flex', justifyContent: 'center', margin: '28px 0 20px' }}><Logo size={72} /></div>
-        <h1 className="display" style={{ fontSize: 48, textAlign: 'center' }}>Welcome, {user.name}</h1>
-        <p className="muted" style={{ textAlign: 'center', margin: '8px 0 28px' }}>How will you use your journal?</p>
-
-        <button className="panel entry-card" style={{ padding: 22, marginBottom: 14 }} onClick={() => choose('challenge')}>
-          <div className="display display-rust" style={{ fontSize: 30 }}>Follow the Challenge</div>
-          <p style={{ marginTop: 6 }}>{challenge.blurb}</p>
-        </button>
-        <button className="panel entry-card" style={{ padding: 22 }} onClick={() => choose('independent')}>
-          <div className="display" style={{ fontSize: 30 }}>Journal on my own</div>
-          <p style={{ marginTop: 6 }}>Use H.E.A.R. with any passage, on your own schedule.</p>
-        </button>
-      </div>
     );
   }
 
@@ -1081,7 +1055,7 @@ export default function HEARJournal() {
   // =========================================================================
   if (view === 'form' && draft) {
     const wk = draft.week ? weekByNumber(challenge, draft.week) : null;
-    const parsed = user.track === 'challenge' ? null : parsePassage(draft.passage);
+    const parsed = draft.week ? null : parsePassage(draft.passage);
     const set = (patch) => setDraft({ ...draft, ...patch });
 
     return (
@@ -1092,30 +1066,38 @@ export default function HEARJournal() {
         <h1 className="display" style={{ fontSize: 44, margin: '22px 0 4px' }}>{draft.id ? 'Edit entry' : 'New entry'}</h1>
         <p className="muted" style={{ marginBottom: 24 }}>Read it. Journal it. Apply it.</p>
 
-        {user.track === 'challenge' ? (
-          <div style={{ marginBottom: 18 }}>
-            <label className="label" htmlFor="week">Reading</label>
-            <select id="week" className="field" style={{ marginTop: 6 }} value={draft.week}
-              onChange={(e) => {
-                const w = weekByNumber(challenge, e.target.value);
-                set({ week: w ? w.week : '', passage: w ? w.passage : '', challenge: challenge.id });
-              }}>
-              {numberedWeeks(challenge).map((w) => (
-                <option key={w.week} value={w.week}>Week {w.week}: {w.passage} ({w.theme})</option>
-              ))}
-            </select>
-          </div>
-        ) : (
+        <div style={{ marginBottom: 18 }}>
+          <label className="label" htmlFor="week">Reading</label>
+          <select id="week" className="field" style={{ marginTop: 6 }} value={draft.week}
+            onChange={(e) => {
+              const w = weekByNumber(challenge, e.target.value);
+              set({ week: w ? w.week : '', passage: w ? w.passage : '', challenge: w ? challenge.id : '' });
+            }}>
+            {numberedWeeks(challenge).map((w) => (
+              <option key={w.week} value={w.week}>Week {w.week}: {w.passage} ({w.theme})</option>
+            ))}
+            <option value="">A passage of my own</option>
+          </select>
+        </div>
+
+        {!draft.week && (
           <div style={{ marginBottom: 18 }}>
             <label className="label" htmlFor="passage">Passage</label>
-            <input id="passage" className="field" style={{ marginTop: 6 }} placeholder="e.g. James 1:2–8" value={draft.passage} onChange={(e) => set({ passage: e.target.value })} />
+            <input id="passage" className="field" style={{ marginTop: 6 }} placeholder="e.g. Psalm 23" value={draft.passage} onChange={(e) => set({ passage: e.target.value })} />
+            <span className="muted" style={{ fontSize: 14 }}>Any book of the Bible. We’ll link it for you.</span>
           </div>
         )}
 
         {wk && (
           <div className="panel" style={{ padding: 16, marginBottom: 18 }}>
-            <div className="label copper">H.E.A.R. focus</div>
-            <p style={{ margin: '4px 0 12px' }}>{wk.focus}</p>
+            {wk.focus ? (
+              <>
+                <div className="label copper">H.E.A.R. focus</div>
+                <p style={{ margin: '4px 0 12px' }}>{wk.focus}</p>
+              </>
+            ) : (
+              <div className="label copper" style={{ marginBottom: 10 }}>{wk.theme || 'This week’s reading'}</div>
+            )}
             <ReadLinks bookCode={bookFor(challenge, wk).code} bookLabel={bookFor(challenge, wk).label} chapters={wk.chapters} translation={translation} />
           </div>
         )}
@@ -1423,8 +1405,7 @@ export default function HEARJournal() {
         </div>
       )}
 
-      {user.track === 'challenge' && (
-        <>
+      <>
           {/* The band: where he is this week, and one tap into today's entry. */}
           <div className="panel" style={{ padding: '13px 14px', marginBottom: 14 }}>
             <button style={{ width: '100%', background: 'none', border: 0, padding: 0, font: 'inherit', textAlign: 'left', cursor: 'pointer' }}
@@ -1498,12 +1479,7 @@ export default function HEARJournal() {
               <span className="label copper" style={{ fontSize: 14 }}>Open ›</span>
             </button>
           )}
-        </>
-      )}
-
-      {user.track !== 'challenge' && (
-        <button className="btn btn-primary" style={{ marginBottom: 20 }} onClick={startNew}>New entry</button>
-      )}
+      </>
 
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', margin: '8px 0 12px' }}>
         <h2 className="display" style={{ fontSize: 30 }}>Your entries</h2>
@@ -1528,9 +1504,6 @@ export default function HEARJournal() {
           {syncState !== 'syncing' && pendingCount > 0 && `${pendingCount} ${pendingCount === 1 ? 'entry' : 'entries'} waiting to sync. `}
           {syncState !== 'syncing' && pendingCount === 0 && 'Synced to your account. Sign in on any device to see your entries. '}
           <button className="link" style={{ background: 'none', border: 0, padding: 0, font: 'inherit' }} onClick={downloadJournal}>Download a copy</button>
-        </p>
-        <p className="muted" style={{ fontSize: 14 }}>
-          Switch to <button className="link" style={{ background: 'none', border: 0, padding: 0, font: 'inherit' }} onClick={() => setView('track')}>{user.track === 'challenge' ? 'journaling on your own' : 'the Challenge plan'}</button>
         </p>
       </footer>
     </div>
