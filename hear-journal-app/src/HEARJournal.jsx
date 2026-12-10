@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   CHALLENGES, challengeById, defaultChallenge, numberedWeeks, weekByNumber,
-  weekForDate as weekOf, currentWeekNumber, statusLabel, bookFor,
+  weekForDate as weekOf, currentWeekNumber, statusLabel, challengeStatus, bookFor,
 } from './challenges';
 
 // ---------------------------------------------------------------------------
@@ -765,6 +765,9 @@ export default function HEARJournal() {
   const challenge = challengeById(user && user.challengeId) || defaultChallenge(today);
   const thisWeek = weekOf(challenge, today);
   const thisWeekNo = currentWeekNumber(challenge, today);
+  // Jonah is the default from the day James ends, two months before it starts.
+  // Everything is readable; nothing should look like it is under way.
+  const notStarted = challengeStatus(challenge, today) === 'upcoming';
   const stepFor = (chId, weekNo) => steps.find((x) => x.challenge === chId && Number(x.week) === Number(weekNo)) || null;
   const token = user && user.token;
   const email = user && user.email;
@@ -1325,7 +1328,7 @@ export default function HEARJournal() {
         {toast}
         <button className="btn btn-ghost btn-small" onClick={goHome}>Back</button>
         <h1 className="display" style={{ fontSize: 48, margin: '22px 0 4px' }}>Challenges</h1>
-        <p className="muted" style={{ marginBottom: 20 }}>Everything the Brotherhood has walked through. Past challenges stay open — keep journaling in one, or start the next.</p>
+        <p className="muted" style={{ marginBottom: 20 }}>Every challenge the Brotherhood has walked through, and the one coming up. They all stay open — keep journaling in any of them.</p>
         {CHALLENGES.map((c) => {
           const weeks = numberedWeeks(c);
           const done = weeks.filter((w) => weekStatus(entries, w, today, c).key === 'done').length;
@@ -1455,20 +1458,42 @@ export default function HEARJournal() {
       )}
 
       <>
-          {/* The band: where he is this week, and one tap into today's entry. */}
+          {/* The band: where he is this week, and one tap into today's entry.
+              A challenge that hasn't started yet says so instead — men can read
+              every week of it, but nothing here pretends it is running. */}
           <div className="panel" style={{ padding: '13px 14px', marginBottom: 14 }}>
-            <button style={{ width: '100%', background: 'none', border: 0, padding: 0, font: 'inherit', textAlign: 'left', cursor: 'pointer' }}
-              onClick={() => (thisWeekNo ? openWeek(thisWeekNo) : setView('plan'))}>
-              <span style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8, marginBottom: 7 }}>
-                <span className="label copper" style={{ fontSize: 13 }}>
-                  {thisWeek && thisWeek.pause ? thisWeek.theme : `Week ${thisWeek.week} · ${thisWeek.passage}`}
-                </span>
-                <span className="muted" style={{ fontSize: 13 }}>{doneWeeks} of {numberedWeeks(challenge).length} done</span>
-              </span>
-              <ProgressBar entries={entries} today={today} ch={challenge} compact />
-            </button>
-            {thisWeek && !thisWeek.pause && (
-              <button className="btn btn-primary" style={{ marginTop: 11 }} onClick={() => startNew(thisWeek.week)}>Write today’s entry</button>
+            {notStarted ? (
+              <>
+                <button style={{ width: '100%', background: 'none', border: 0, padding: 0, font: 'inherit', textAlign: 'left', cursor: 'pointer' }}
+                  onClick={() => setView('plan')}>
+                  <span className="label copper" style={{ fontSize: 13, display: 'block', marginBottom: 4 }}>
+                    Coming up · {challenge.title}
+                  </span>
+                  <span className="display" style={{ fontSize: 22, display: 'block', lineHeight: 1.05 }}>
+                    Starts {formatDate(challenge.start, { month: 'long', day: 'numeric' })}
+                  </span>
+                  <span className="muted" style={{ fontSize: 13 }}>
+                    {numberedWeeks(challenge).length} weeks · read any of them now
+                  </span>
+                </button>
+                <button className="btn btn-ghost" style={{ marginTop: 11 }} onClick={() => setView('plan')}>Look inside</button>
+              </>
+            ) : (
+              <>
+                <button style={{ width: '100%', background: 'none', border: 0, padding: 0, font: 'inherit', textAlign: 'left', cursor: 'pointer' }}
+                  onClick={() => (thisWeekNo ? openWeek(thisWeekNo) : setView('plan'))}>
+                  <span style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8, marginBottom: 7 }}>
+                    <span className="label copper" style={{ fontSize: 13 }}>
+                      {thisWeek && thisWeek.pause ? thisWeek.theme : `Week ${thisWeek.week} · ${thisWeek.passage}`}
+                    </span>
+                    <span className="muted" style={{ fontSize: 13 }}>{doneWeeks} of {numberedWeeks(challenge).length} done</span>
+                  </span>
+                  <ProgressBar entries={entries} today={today} ch={challenge} compact />
+                </button>
+                {thisWeek && !thisWeek.pause && (
+                  <button className="btn btn-primary" style={{ marginTop: 11 }} onClick={() => startNew(thisWeek.week)}>Write today’s entry</button>
+                )}
+              </>
             )}
           </div>
 
@@ -1485,7 +1510,7 @@ export default function HEARJournal() {
             </button>
 
             <button className="panel" style={{ padding: 15, height: 140, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', alignItems: 'flex-start', textAlign: 'left', cursor: 'pointer' }}
-              onClick={() => startNew(thisWeek && !thisWeek.pause ? thisWeek.week : undefined)}>
+              onClick={() => startNew(!notStarted && thisWeek && !thisWeek.pause ? thisWeek.week : undefined)}>
               <span className="copper" style={{ display: 'flex' }}><TileIcon d={ICON_PEN} /></span>
               <span className="display" style={{ fontSize: 23, lineHeight: 0.98 }}>H.E.A.R.<br />Journal</span>
             </button>
@@ -1507,7 +1532,7 @@ export default function HEARJournal() {
               <button className="panel" style={{ padding: 15, height: 140, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', alignItems: 'flex-start', textAlign: 'left', cursor: 'pointer' }}
                 onClick={() => setView('challenges')}>
                 <span className="copper" style={{ display: 'flex' }}><TileIcon d={ICON_STACK} /></span>
-                <span className="display" style={{ fontSize: 23, lineHeight: 0.98 }}>Past<br />Challenges</span>
+                <span className="display" style={{ fontSize: 23, lineHeight: 0.98 }}>All<br />Challenges</span>
               </button>
             )}
 
@@ -1750,6 +1775,25 @@ function GroupStrip({ user, onOpenBoard, onManage }) {
 //
 // Names and sites only. Nothing here reaches any man's journal.
 // ---------------------------------------------------------------------------
+// "3 days ago" reads faster than a date when you're scanning for who's drifting.
+function seenLabel(ymd) {
+  if (!ymd) return 'not seen yet';
+  const d = Math.round((Date.parse(`${todayLocal()}T00:00:00`) - Date.parse(`${ymd}T00:00:00`)) / 86400000);
+  if (Number.isNaN(d)) return 'not seen yet';
+  if (d <= 0) return 'today';
+  if (d === 1) return 'yesterday';
+  if (d < 7) return `${d} days ago`;
+  if (d < 14) return 'last week';
+  if (d < 60) return `${Math.round(d / 7)} weeks ago`;
+  return `${Math.round(d / 30)} months ago`;
+}
+
+// Men who have drifted are the ones worth noticing, so say so in copper.
+function SeenTag({ ymd }) {
+  const stale = !ymd || (Date.parse(`${todayLocal()}T00:00:00`) - Date.parse(`${ymd}T00:00:00`)) / 86400000 >= 14;
+  return <span className={stale ? 'copper' : 'muted'} style={{ fontSize: 13 }}>{seenLabel(ymd)}</span>;
+}
+
 function LeadersScreen({ token, onBack, onAuthFail, onChanged }) {
   const [state, setState] = useState({ loading: true, error: '', data: null });
   const [picking, setPicking] = useState(null); // groupKey we're adding to
@@ -1844,7 +1888,10 @@ function LeadersScreen({ token, onBack, onAuthFail, onChanged }) {
             <button key={m.key} className="panel entry-card" style={{ padding: '11px 13px', textAlign: 'left' }}
               disabled={busyKey === m.key} onClick={() => assign(m.key, groupKey, m.name, m.groupName)}>
               <span style={{ display: 'flex', justifyContent: 'space-between', gap: 10, alignItems: 'baseline' }}>
-                <span>{m.name || m.key}{m.site ? <span className="muted" style={{ fontSize: 13 }}> · {m.site}</span> : null}</span>
+                <span>
+                  {m.name || m.key}{m.site ? <span className="muted" style={{ fontSize: 13 }}> · {m.site}</span> : null}
+                  <br /><SeenTag ymd={m.lastSeen} />
+                </span>
                 {m.groupName
                   ? <span className="muted" style={{ fontSize: 13 }}>in {m.groupName}</span>
                   : <span className="copper" style={{ fontSize: 13 }}>Add</span>}
@@ -1879,10 +1926,13 @@ function LeadersScreen({ token, onBack, onAuthFail, onChanged }) {
             : (
               <>
                 <p className="muted" style={{ fontSize: 14, margin: '4px 0 10px' }}>These men will drift if nobody picks them up.</p>
-                <div style={{ display: 'grid', gap: 6 }}>
+                <div style={{ display: 'grid', gap: 7 }}>
                   {unassigned.map((m) => (
-                    <div key={m.key} style={{ fontSize: 15 }}>
-                      {m.name || m.key}{m.site ? <span className="muted" style={{ fontSize: 13 }}> · {m.site}</span> : null}
+                    <div key={m.key} style={{ display: 'flex', justifyContent: 'space-between', gap: 10, alignItems: 'baseline', fontSize: 15 }}>
+                      <span style={{ flex: 1, minWidth: 0 }}>
+                        {m.name || m.key}{m.site ? <span className="muted" style={{ fontSize: 13 }}> · {m.site}</span> : null}
+                      </span>
+                      <SeenTag ymd={m.lastSeen} />
                     </div>
                   ))}
                 </div>
@@ -1950,6 +2000,7 @@ function LeadersScreen({ token, onBack, onAuthFail, onChanged }) {
                 <div key={m.key} className="panel" style={{ padding: '11px 13px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
                   <span style={{ flex: 1, minWidth: 0, fontSize: 15 }}>
                     {m.name || m.key}{m.site ? <span className="muted" style={{ fontSize: 13 }}> · {m.site}</span> : null}
+                    <br /><SeenTag ymd={m.lastSeen} />
                   </span>
                   {canEdit && (
                     <button className="btn btn-ghost btn-small btn-danger" style={{ width: 'auto', flex: 'none' }} disabled={busyKey === m.key}
@@ -1979,6 +2030,9 @@ function ProfileScreen({ user, token, onDone, askSite }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const group = user.group || null;
+  const needsName = !String(user.name || '').trim().includes(' ');
+  const needsSite = !user.site;
+  const asks = (needsName ? 1 : 0) + (needsSite ? 1 : 0);
   const sites = user.sites && user.sites.length ? user.sites : ['Barrington', 'Lake Zurich', 'Round Lake', 'n/a'];
 
   const save = async () => {
@@ -1997,10 +2051,13 @@ function ProfileScreen({ user, token, onDone, askSite }) {
   return (
     <div className="shell">
       <button className="btn btn-ghost btn-small" onClick={() => onDone(null)}>Back</button>
-      <h1 className="display" style={{ fontSize: 44, margin: '22px 0 4px' }}>{askSite ? 'One quick thing' : 'Your details'}</h1>
+      <h1 className="display" style={{ fontSize: 44, margin: '22px 0 4px' }}>{askSite ? (asks > 1 ? 'Two quick things' : 'One quick thing') : 'Your details'}</h1>
       <p className="muted" style={{ marginBottom: 24 }}>
         {askSite
-          ? 'Two quick things since you signed up. Adding your last initial helps your facilitator find you, and your site means you see the Men’s events near you.'
+          ? [
+            needsName && 'Adding your last initial helps your facilitator find you in the list.',
+            needsSite && 'Your site means you see the Men’s events near you.',
+          ].filter(Boolean).join(' ')
           : 'Your journal stays private either way. This is only how you appear on the group board.'}
       </p>
 
