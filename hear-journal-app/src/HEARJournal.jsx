@@ -462,6 +462,7 @@ const ICON_PEN = ['M4 3h10l4 4v3', 'M4 3v18h7', 'M14 3v4h4', 'M20.5 13.5 15 19l-
 const ICON_CAL = ['M3 6.5a1.5 1.5 0 0 1 1.5-1.5h15A1.5 1.5 0 0 1 21 6.5v13a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 19.5Z', 'M3 10h18', 'M8 3v4', 'M16 3v4'];
 const ICON_STACK = ['M3 7h13a3 3 0 0 1 3 3v10H6a3 3 0 0 1-3-3Z', 'M6 4h13a3 3 0 0 1 3 3v10'];
 const ICON_OUT = ['M10 21H5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5', 'M16 16l4-4-4-4', 'M20 12H10'];
+const ICON_PEOPLE = ['M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z', 'M2.5 20.5a6.5 6.5 0 0 1 13 0', 'M16.5 11.5a3 3 0 1 0 0-6', 'M17 14.5a5.5 5.5 0 0 1 4.5 6'];
 
 const MegaphoneIcon = ({ size = 15 }) => (
   <svg width={size} height={size} viewBox="0 0 20 20" fill="none" aria-hidden="true" style={{ flex: 'none' }}>
@@ -647,7 +648,8 @@ function GroupBoard({ challengeId, week, token, onAuthFail, room, setRoom, onSee
   const top = state.posts.filter((p) => !p.parentId);
   const repliesFor = (id) => state.posts.filter((p) => p.parentId === id);
 
-  const rooms = state.me.rooms || [room];
+  const rooms = (state.me.rooms && state.me.rooms.length ? state.me.rooms : [{ id: room, name: room }]);
+  const roomName = (rooms.find((r) => r.id === room) || {}).name || room;
   const pinned = top.filter((p) => p.announcement);
   const rest = top.filter((p) => !p.announcement);
 
@@ -656,21 +658,21 @@ function GroupBoard({ challengeId, week, token, onAuthFail, room, setRoom, onSee
       {rooms.length > 1 && (
         <div role="tablist" style={{ display: 'grid', gridTemplateColumns: `repeat(${rooms.length}, 1fr)`, gap: 8, marginBottom: 14 }}>
           {rooms.map((r) => (
-            <button key={r} role="tab" aria-selected={r === room} className="btn btn-small"
-              style={{ background: r === room ? 'var(--rust)' : 'transparent', color: r === room ? '#fbf6ef' : 'var(--stone)', borderColor: r === room ? '#b86a3e' : 'var(--line)' }}
-              onClick={() => setRoom(r)}>{r}</button>
+            <button key={r.id} role="tab" aria-selected={r.id === room} className="btn btn-small"
+              style={{ background: r.id === room ? 'var(--rust)' : 'transparent', color: r.id === room ? '#fbf6ef' : 'var(--stone)', borderColor: r.id === room ? '#b86a3e' : 'var(--line)' }}
+              onClick={() => setRoom(r.id)}>{r.name}</button>
           ))}
         </div>
       )}
 
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', margin: '8px 0 6px' }}>
-        <h2 className="display" style={{ fontSize: 30 }}>{room}</h2>
+        <h2 className="display" style={{ fontSize: 30 }}>{roomName}</h2>
         {state.me.canModerate && <span className="label copper" style={{ fontSize: 13 }}>{state.me.isAdmin ? 'Admin' : 'Facilitator'}</span>}
       </div>
       <p className="muted" style={{ fontSize: 14, marginBottom: 14 }}>One verse you highlighted, one action you took. Week {week}.</p>
 
       <div className="panel" style={{ padding: 16, marginBottom: 18 }}>
-        <Composer placeholder={announce ? 'Write to every group…' : `Share with ${room}…`} submitLabel={announce ? 'Post to every group' : 'Post'} busy={busy}
+        <Composer placeholder={announce ? 'Write to every group…' : `Share with ${roomName}…`} submitLabel={announce ? 'Post to every group' : 'Post'} busy={busy}
           onSubmit={(b, v, done) => onAction({ action: 'create', body: b, videoUrl: v, announcement: announce, allowReplies }).then(done)} />
         {state.me.isAdmin && (
           <div style={{ marginTop: 12, display: 'grid', gap: 8 }}>
@@ -749,9 +751,12 @@ export default function HEARJournal() {
   const [alert, setAlert] = useState(null); // { fromKip, by, newPosts }
   const [steps, setSteps] = useState([]);
   const [events, setEvents] = useState({ configured: false, list: [], loaded: false });
+  const [groupNews, setGroupNews] = useState('');
 
   const translation = (user && user.translation) || 'ESV';
   const boardOn = !!(user && user.board);
+  // Who sees the Leaders tile: a facilitator (his own group) or a pastor/admin (all of them).
+  const leadsAnything = !!(user && (user.leadsGroup || user.role === 'admin' || user.role === 'pastor'));
   const today = todayLocal();
   // Which challenge the man is looking at. Defaults to whatever is running,
   // or the next one coming up, and he can switch to any of them.
@@ -781,6 +786,26 @@ export default function HEARJournal() {
     setView('needSite');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user && user.site, user && user.sites]);
+
+  // A man doesn't put himself in a group — a facilitator does, without his
+  // involvement. So the first time the app sees him in a different group, it
+  // says so once, and never again.
+  useEffect(() => {
+    if (!user || !user.token || !user.email) return;
+    const slot = `hear:groupKnown:${String(user.email).toLowerCase()}`;
+    const now = (user.group && user.group.key) || '';
+    const known = readJSON(slot, null);
+    if (known === null) { writeJSON(slot, now); return; } // first run: nothing to announce
+    if (known === now) return;
+    writeJSON(slot, now);
+    if (now) {
+      const g = user.group;
+      setGroupNews(`You’ve been added to ${g.name}${g.facilitator && !user.leadsGroup ? ` — led by ${g.facilitator}` : ''}.`);
+    } else {
+      setGroupNews('You’re no longer in a small group. Open Discussion is still open to you.');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user && user.group && user.group.key, user && user.email]);
 
   const sorted = useMemo(
     () => [...entries].sort((a, b) => (b.date === a.date ? (b.created || 0) - (a.created || 0) : b.date.localeCompare(a.date))),
@@ -877,7 +902,7 @@ export default function HEARJournal() {
       const r = await api('auth', { method: 'POST', body: { action: 'me' }, token: tok });
       setUser((prev) => {
         if (!prev) return prev;
-        const next = { ...prev, name: r.user.name || prev.name, group: r.user.group || '', groups: r.user.groups || prev.groups || [], site: r.user.site || '', sites: r.user.sites || prev.sites || [], role: r.user.role || '', canModerate: !!r.user.canModerate, board: !!r.board };
+        const next = { ...prev, name: r.user.name || prev.name, group: r.user.group || null, rooms: r.user.rooms || prev.rooms || [], leadsGroup: !!r.user.leadsGroup, site: r.user.site || '', sites: r.user.sites || prev.sites || [], role: r.user.role || '', canModerate: !!r.user.canModerate, board: !!r.board };
         writeJSON(USER_KEY, next);
         return next;
       });
@@ -1041,7 +1066,7 @@ export default function HEARJournal() {
         onSignedIn={(serverUser, tok, boardEnabled) => {
           const prior = readJSON(USER_KEY, null);
           const keep = prior && prior.email === serverUser.email ? prior : {};
-          const u = { translation: 'ESV', ...keep, name: serverUser.name, email: serverUser.email, token: tok, group: serverUser.group || '', groups: serverUser.groups || [], site: serverUser.site || '', sites: serverUser.sites || [], role: serverUser.role || '', canModerate: !!serverUser.canModerate, board: boardEnabled };
+          const u = { translation: 'ESV', ...keep, name: serverUser.name, email: serverUser.email, token: tok, group: serverUser.group || null, rooms: serverUser.rooms || [], leadsGroup: !!serverUser.leadsGroup, site: serverUser.site || '', sites: serverUser.sites || [], role: serverUser.role || '', canModerate: !!serverUser.canModerate, board: boardEnabled };
           saveUser(u);
           setEntries(loadEntries(u.email));
           setView('home');
@@ -1194,9 +1219,8 @@ export default function HEARJournal() {
   if (view === 'profile' || view === 'needSite') {
     return <ProfileScreen user={user} token={token} askSite={view === 'needSite'} onDone={(updated) => {
       if (updated) {
-        const next = { ...user, name: updated.name, group: updated.group, site: updated.site || '', role: updated.role, canModerate: !!updated.canModerate };
+        const next = { ...user, name: updated.name, group: updated.group || null, rooms: updated.rooms || [], leadsGroup: !!updated.leadsGroup, site: updated.site || '', role: updated.role, canModerate: !!updated.canModerate };
         saveUser(next);
-        setRoom(updated.group);
       }
       setView('home');
     }} />;
@@ -1215,7 +1239,11 @@ export default function HEARJournal() {
         <p className="muted" style={{ marginBottom: 16 }}>
           A week is checked off when you journal {goalFor(challenge, numberedWeeks(challenge)[0]) > 1 ? 'at least twice' : 'at least once'}.
         </p>
-        <div style={{ marginBottom: 24 }}><ProgressBar entries={entries} today={today} ch={challenge} /></div>
+        <div style={{ marginBottom: 18 }}><ProgressBar entries={entries} today={today} ch={challenge} /></div>
+
+        <GroupStrip user={user}
+          onManage={() => setView('leaders')}
+          onOpenBoard={() => { if (thisWeekNo) { setWeekTab('board'); setRoom((user.group && user.group.key) || 'Open Discussion'); openWeek(thisWeekNo); } else { setView('plan'); } }} />
 
         {challenge.weeks.map((w) => {
           if (w.pause) {
@@ -1257,10 +1285,12 @@ export default function HEARJournal() {
           );
         })}
 
-        <div className="panel-framed" style={{ padding: '14px 16px', marginTop: 18 }}>
-          <div className="display display-rust" style={{ fontSize: 24 }}>Saturday, Dec 5</div>
-          <p>Final Brotherhood Challenge gathering. Celebrate, and encourage one another with the theme that shaped you most.</p>
-        </div>
+        {challenge.closing && (
+          <div className="panel-framed" style={{ padding: '14px 16px', marginTop: 18 }}>
+            <div className="display display-rust" style={{ fontSize: 24 }}>{challenge.closing.when}</div>
+            <p>{challenge.closing.note}</p>
+          </div>
+        )}
       </div>
     );
   }
@@ -1269,6 +1299,10 @@ export default function HEARJournal() {
   // MEN'S EVENTS / ANNOUNCEMENTS
   // =========================================================================
   if (view === 'events') return <EventsScreen events={events} onBack={goHome} />;
+
+  if (view === 'leaders') {
+    return <LeadersScreen token={token} onBack={goHome} onAuthFail={expireSession} onChanged={() => refreshProfile(token)} />;
+  }
 
   if (view === 'announcements') {
     return <AnnouncementsScreen challengeId={challenge.id} token={token} onBack={goHome} onAuthFail={expireSession}
@@ -1349,7 +1383,7 @@ export default function HEARJournal() {
         </div>
 
         {weekTab === 'board' && boardOn ? (
-          <GroupBoard challengeId={challenge.id} week={w.week} token={token} onAuthFail={expireSession} room={room || user.group || 'Open Discussion'} setRoom={setRoom}
+          <GroupBoard challengeId={challenge.id} week={w.week} token={token} onAuthFail={expireSession} room={room || (user.group && user.group.key) || 'Open Discussion'} setRoom={setRoom}
             onSeen={() => markBoardSeen(w.week)} />
         ) : (
           <>
@@ -1396,6 +1430,14 @@ export default function HEARJournal() {
       </header>
 
       {showInstall && <InstallGuide onClose={() => setShowInstall(false)} />}
+
+      {groupNews && (
+        <div className="panel-framed" style={{ padding: '12px 14px', marginBottom: 16, display: 'flex', alignItems: 'center', gap: 12 }}>
+          <span aria-hidden="true" className="copper" style={{ display: 'flex', flex: 'none' }}><TileIcon d={ICON_PEOPLE} size={20} /></span>
+          <p style={{ flex: 1, fontSize: 15 }}>{groupNews}</p>
+          <button className="btn btn-ghost btn-small" style={{ width: 'auto' }} aria-label="Dismiss" onClick={() => setGroupNews('')}>✕</button>
+        </div>
+      )}
 
       {installTip && (
         <div className="panel-framed" style={{ padding: '12px 14px', marginBottom: 16, display: 'flex', alignItems: 'center', gap: 12 }}>
@@ -1459,6 +1501,19 @@ export default function HEARJournal() {
                 onClick={() => setView('challenges')}>
                 <span className="copper" style={{ display: 'flex' }}><TileIcon d={ICON_STACK} /></span>
                 <span className="display" style={{ fontSize: 23, lineHeight: 0.98 }}>Past<br />Challenges</span>
+              </button>
+            )}
+
+            {leadsAnything && (
+              <button className="panel" style={{ padding: 15, height: 140, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', alignItems: 'flex-start', textAlign: 'left', cursor: 'pointer' }}
+                onClick={() => setView('leaders')}>
+                <span className="copper" style={{ display: 'flex' }}><TileIcon d={ICON_PEOPLE} /></span>
+                <span>
+                  <span className="display" style={{ fontSize: 23, lineHeight: 0.98, display: 'block' }}>Leaders</span>
+                  <span className="muted" style={{ fontSize: 13 }}>
+                    {user.leadsGroup && user.group ? `${user.group.size} ${user.group.size === 1 ? 'man' : 'men'} in your group` : 'Groups and assignments'}
+                  </span>
+                </span>
               </button>
             )}
 
@@ -1649,13 +1704,254 @@ function AnnouncementsScreen({ challengeId, token, onBack, onAuthFail, onOpenWee
   );
 }
 
+// Which group a man is in, stated plainly and always on screen during a challenge.
+// A man never puts himself in a group, so if the app doesn't tell him, nothing does.
+function GroupStrip({ user, onOpenBoard, onManage }) {
+  const g = user.group || null;
+  return (
+    <div className="panel" style={{ padding: '12px 14px', marginBottom: 16, display: 'flex', alignItems: 'center', gap: 12 }}>
+      <span aria-hidden="true" className="copper" style={{ display: 'flex', flex: 'none' }}><TileIcon d={ICON_PEOPLE} size={20} /></span>
+      <span style={{ flex: 1, minWidth: 0 }}>
+        <span className="label copper" style={{ fontSize: 12, display: 'block' }}>Your group</span>
+        {g ? (
+          <>
+            <span className="display" style={{ fontSize: 20, display: 'block', lineHeight: 1.05 }}>{g.name}</span>
+            <span className="muted" style={{ fontSize: 13 }}>
+              {user.leadsGroup
+                ? `You lead it · ${g.size} ${g.size === 1 ? 'man' : 'men'}`
+                : `Led by ${g.facilitator || 'your facilitator'}`}
+            </span>
+          </>
+        ) : (
+          <>
+            <span className="display" style={{ fontSize: 20, display: 'block', lineHeight: 1.05 }}>Not in a group yet</span>
+            <span className="muted" style={{ fontSize: 13 }}>Ask a facilitator to add you. Open Discussion is open to every man.</span>
+          </>
+        )}
+      </span>
+      {user.leadsGroup && onManage
+        ? <button className="btn btn-ghost btn-small" style={{ width: 'auto', flex: 'none' }} onClick={onManage}>Manage</button>
+        : g && onOpenBoard && <button className="btn btn-ghost btn-small" style={{ width: 'auto', flex: 'none' }} onClick={onOpenBoard}>Board</button>}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// LEADERS — a facilitator's roster, and for a pastor or admin, every group
+// plus the men nobody has picked up yet.
+//
+// Names and sites only. Nothing here reaches any man's journal.
+// ---------------------------------------------------------------------------
+function LeadersScreen({ token, onBack, onAuthFail, onChanged }) {
+  const [state, setState] = useState({ loading: true, error: '', data: null });
+  const [picking, setPicking] = useState(null); // groupKey we're adding to
+  const [filter, setFilter] = useState('');
+  const [busyKey, setBusyKey] = useState('');
+  const [labelDraft, setLabelDraft] = useState(null);
+  const [flash, setFlash] = useState('');
+
+  const load = async () => {
+    try {
+      const d = await api('roster', { token });
+      setState({ loading: false, error: '', data: d });
+      setLabelDraft(null);
+    } catch (e) {
+      if (e.status === 401) { onAuthFail(); return; }
+      setState({ loading: false, error: e.message || 'Could not load the roster.', data: null });
+    }
+  };
+
+  useEffect(() => {
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const assign = async (memberKey, groupKey, name, fromName) => {
+    if (fromName && groupKey) {
+      // Moving a man out of someone else's group is never silent.
+      if (!window.confirm(`${name} is in ${fromName}. Move him?`)) return;
+    }
+    setBusyKey(memberKey);
+    try {
+      const r = await api('roster', { method: 'POST', body: { action: 'assign', memberKey, groupKey }, token });
+      setFlash(groupKey ? `${r.name || name} added to ${r.groupName}.` : `${r.name || name} removed from the group.`);
+      setPicking(null);
+      setFilter('');
+      await load();
+      if (onChanged) onChanged();
+    } catch (e) {
+      if (e.status === 401) { onAuthFail(); return; }
+      setFlash(e.message);
+    } finally {
+      setBusyKey('');
+    }
+  };
+
+  const saveLabel = async (groupKey, label) => {
+    setBusyKey(`label:${groupKey}`);
+    try {
+      await api('roster', { method: 'POST', body: { action: 'label', groupKey, label }, token });
+      setFlash('Group details saved.');
+      await load();
+      if (onChanged) onChanged();
+    } catch (e) {
+      if (e.status === 401) { onAuthFail(); return; }
+      setFlash(e.message);
+    } finally {
+      setBusyKey('');
+    }
+  };
+
+  if (state.loading) {
+    return <div className="shell"><button className="btn btn-ghost btn-small" onClick={onBack}>Back</button><p className="muted" style={{ marginTop: 24 }}>Loading the roster…</p></div>;
+  }
+  if (state.error || !state.data) {
+    return (
+      <div className="shell">
+        <button className="btn btn-ghost btn-small" onClick={onBack}>Back</button>
+        <p className="muted" style={{ marginTop: 24 }}>{state.error}</p>
+      </div>
+    );
+  }
+
+  const { me, groups, men, unassigned } = state.data;
+  const mine = me.isFacilitator ? groups.find((g) => g.key === me.myGroupKey) : null;
+  const shown = me.isAdmin ? groups : (mine ? [mine] : []);
+
+  const picker = (groupKey) => {
+    const q = filter.trim().toLowerCase();
+    const list = men
+      .filter((m) => !m.leads && m.groupKey !== groupKey)
+      .filter((m) => !q || m.name.toLowerCase().includes(q));
+    return (
+      <div className="panel" style={{ padding: 14, marginTop: 10 }}>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 10 }}>
+          <input className="field" style={{ flex: 1 }} value={filter} autoFocus
+            onChange={(e) => setFilter(e.target.value)} placeholder="Find a man by name…" />
+          <button className="btn btn-ghost btn-small" style={{ width: 'auto' }} onClick={() => { setPicking(null); setFilter(''); }}>Done</button>
+        </div>
+        {list.length === 0 && <p className="muted" style={{ fontSize: 14 }}>Nobody left to add.</p>}
+        <div style={{ display: 'grid', gap: 6, maxHeight: 340, overflowY: 'auto' }}>
+          {list.map((m) => (
+            <button key={m.key} className="panel entry-card" style={{ padding: '11px 13px', textAlign: 'left' }}
+              disabled={busyKey === m.key} onClick={() => assign(m.key, groupKey, m.name, m.groupName)}>
+              <span style={{ display: 'flex', justifyContent: 'space-between', gap: 10, alignItems: 'baseline' }}>
+                <span>{m.name || m.key}{m.site ? <span className="muted" style={{ fontSize: 13 }}> · {m.site}</span> : null}</span>
+                {m.groupName
+                  ? <span className="muted" style={{ fontSize: 13 }}>in {m.groupName}</span>
+                  : <span className="copper" style={{ fontSize: 13 }}>Add</span>}
+              </span>
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div className="shell">
+      <button className="btn btn-ghost btn-small" onClick={onBack}>Back</button>
+      <h1 className="display" style={{ fontSize: 44, margin: '22px 0 4px' }}>Leaders</h1>
+      <p className="muted" style={{ marginBottom: 20 }}>
+        Who’s in which group. You can see names here — never anyone’s journal.
+      </p>
+
+      {flash && (
+        <div className="panel-framed" style={{ padding: '11px 13px', marginBottom: 16, display: 'flex', gap: 10, alignItems: 'center' }}>
+          <p style={{ flex: 1, fontSize: 15 }}>{flash}</p>
+          <button className="btn btn-ghost btn-small" style={{ width: 'auto' }} aria-label="Dismiss" onClick={() => setFlash('')}>✕</button>
+        </div>
+      )}
+
+      {me.isAdmin && unassigned && (
+        <div className="panel-framed" style={{ padding: '14px 16px', marginBottom: 22 }}>
+          <div className="display display-rust" style={{ fontSize: 22 }}>Not in a group ({unassigned.length})</div>
+          {unassigned.length === 0
+            ? <p style={{ fontSize: 15, marginTop: 4 }}>Every man is in a group.</p>
+            : (
+              <>
+                <p className="muted" style={{ fontSize: 14, margin: '4px 0 10px' }}>These men will drift if nobody picks them up.</p>
+                <div style={{ display: 'grid', gap: 6 }}>
+                  {unassigned.map((m) => (
+                    <div key={m.key} style={{ fontSize: 15 }}>
+                      {m.name || m.key}{m.site ? <span className="muted" style={{ fontSize: 13 }}> · {m.site}</span> : null}
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+        </div>
+      )}
+
+      {shown.length === 0 && (
+        <p className="muted">No groups yet. A group starts when a pastor or admin gives a man the Facilitator role in Notion.</p>
+      )}
+
+      {shown.map((g) => {
+        const isMine = g.key === me.myGroupKey;
+        const canEdit = me.isAdmin || isMine;
+        const editing = labelDraft && labelDraft.key === g.key;
+        return (
+          <div key={g.key} style={{ marginBottom: 26 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 10 }}>
+              <h2 className="display" style={{ fontSize: 28 }}>{g.name}</h2>
+              <span className="muted" style={{ fontSize: 13, flex: 'none' }}>{g.members.length} {g.members.length === 1 ? 'man' : 'men'}</span>
+            </div>
+            <p className="muted" style={{ fontSize: 14, marginBottom: 10 }}>
+              Led by {g.facilitator}{isMine ? ' (you)' : ''}
+            </p>
+
+            {canEdit && (editing ? (
+              <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+                <input className="field" style={{ flex: 1 }} maxLength={80} value={labelDraft.value} autoFocus
+                  onChange={(e) => setLabelDraft({ key: g.key, value: e.target.value })}
+                  placeholder="Tuesdays 6:30pm · my place" />
+                <button className="btn btn-primary btn-small" style={{ width: 'auto' }} disabled={busyKey === `label:${g.key}`}
+                  onClick={() => saveLabel(g.key, labelDraft.value)}>Save</button>
+                <button className="btn btn-ghost btn-small" style={{ width: 'auto' }} onClick={() => setLabelDraft(null)}>Cancel</button>
+              </div>
+            ) : (
+              <button className="btn btn-ghost btn-small" style={{ width: 'auto', marginBottom: 12 }}
+                onClick={() => setLabelDraft({ key: g.key, value: g.label || '' })}>
+                {g.label ? 'Edit when and where' : 'Say when and where you meet'}
+              </button>
+            ))}
+
+            <div style={{ display: 'grid', gap: 6 }}>
+              {g.members.length === 0 && <p className="muted" style={{ fontSize: 14 }}>Nobody in this group yet.</p>}
+              {g.members.map((m) => (
+                <div key={m.key} className="panel" style={{ padding: '11px 13px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                  <span style={{ flex: 1, minWidth: 0, fontSize: 15 }}>
+                    {m.name || m.key}{m.site ? <span className="muted" style={{ fontSize: 13 }}> · {m.site}</span> : null}
+                  </span>
+                  {canEdit && (
+                    <button className="btn btn-ghost btn-small btn-danger" style={{ width: 'auto', flex: 'none' }} disabled={busyKey === m.key}
+                      onClick={() => { if (window.confirm(`Remove ${m.name || 'him'} from ${g.name}? He stays in Open Discussion.`)) assign(m.key, '', m.name, ''); }}>
+                      Remove
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            {canEdit && (picking === g.key
+              ? picker(g.key)
+              : <button className="btn btn-ghost btn-small" style={{ marginTop: 10 }} onClick={() => { setPicking(g.key); setFilter(''); }}>Add men</button>)}
+          </div>
+        );
+      })}
+
+      <button className="btn btn-ghost btn-small" style={{ marginTop: 10 }} onClick={onBack}>Home</button>
+    </div>
+  );
+}
+
 function ProfileScreen({ user, token, onDone, askSite }) {
   const [name, setName] = useState(user.name || '');
-  const [group, setGroup] = useState(user.group || 'Open Discussion');
   const [site, setSite] = useState(user.site || '');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const groups = user.groups && user.groups.length ? user.groups : ['Open Discussion'];
+  const group = user.group || null;
   const sites = user.sites && user.sites.length ? user.sites : ['Barrington', 'Lake Zurich', 'Round Lake', 'n/a'];
 
   const save = async () => {
@@ -1663,7 +1959,7 @@ function ProfileScreen({ user, token, onDone, askSite }) {
     setBusy(true);
     setError('');
     try {
-      const r = await api('auth', { method: 'POST', body: { action: 'profile', name: name.trim(), group, site }, token });
+      const r = await api('auth', { method: 'POST', body: { action: 'profile', name: name.trim(), site }, token });
       onDone(r.user);
     } catch (e) {
       setError(e.message);
@@ -1688,24 +1984,21 @@ function ProfileScreen({ user, token, onDone, askSite }) {
           <span className="muted" style={{ fontSize: 14 }}>First name and last initial works well — there’s more than one Mike.</span>
         </label>
 
-        {groups.length > 1 ? (
-          <div>
-            <span className="label">Your small group</span>
-            <div style={{ display: 'grid', gap: 8, marginTop: 8 }}>
-              {groups.map((g) => (
-                <button key={g} className="panel entry-card" style={{ padding: '14px 16px', borderColor: g === group ? 'var(--copper)' : undefined }} onClick={() => setGroup(g)}>
-                  <span style={{ display: 'flex', justifyContent: 'space-between', gap: 10 }}>
-                    <span>{g}</span>
-                    {g === group && <span className="copper">✓</span>}
-                  </span>
-                </button>
-              ))}
+        <div>
+          <span className="label">Your group</span>
+          {group ? (
+            <div className="panel" style={{ padding: '14px 16px', marginTop: 8 }}>
+              <p className="display" style={{ fontSize: 22 }}>{group.name}</p>
+              {user.leadsGroup
+                ? <p className="muted" style={{ fontSize: 14, marginTop: 4 }}>You lead this group — {group.size} {group.size === 1 ? 'man' : 'men'}. Manage it from Leaders on the home screen.</p>
+                : <p className="muted" style={{ fontSize: 14, marginTop: 4 }}>Led by {group.facilitator || 'your facilitator'}. You can post here and in Open Discussion.</p>}
             </div>
-            <p className="muted" style={{ fontSize: 14, marginTop: 8 }}>You can post in Open Discussion and in your own group. Change this any time.</p>
-          </div>
-        ) : (
-          <p className="muted" style={{ fontSize: 14 }}>Everyone is in one group for now: <span className="copper">{groups[0]}</span>.</p>
-        )}
+          ) : (
+            <p className="muted" style={{ fontSize: 14, marginTop: 8 }}>
+              You’re not in a small group yet — you can still post in Open Discussion. Ask a facilitator to add you.
+            </p>
+          )}
+        </div>
 
         <div>
           <span className="label">Your church site</span>
