@@ -134,6 +134,7 @@ function parseIcs(text) {
     else if (p.name === 'LOCATION') cur.location = unescapeText(p.value);
     else if (p.name === 'DESCRIPTION') cur.description = unescapeText(p.value);
     else if (p.name === 'UID') cur.uid = p.value.trim();
+    else if (p.name === 'URL') cur.url = unescapeText(p.value);
     else if (p.name === 'DTSTART') cur.start = parseWhen(p);
     else if (p.name === 'DTEND') cur.end = parseWhen(p);
     else if (p.name === 'STATUS') cur.status = p.value.trim().toUpperCase();
@@ -141,8 +142,22 @@ function parseIcs(text) {
   return out;
 }
 
+// Only a plain https link from the feed, and never anything clever.
+function cleanLink(raw) {
+  const v = String(raw || '').trim();
+  if (!v) return '';
+  try {
+    const u = new URL(v);
+    if (u.protocol !== 'https:') return '';
+    return u.toString().slice(0, 500);
+  } catch (err) {
+    return '';
+  }
+}
+
 function toEvent(e) {
   const { site, title } = readSite(e.summary);
+  const url = cleanLink(e.url);
   return {
     id: e.uid || `${e.start.date}-${e.summary}`,
     title,
@@ -153,6 +168,9 @@ function toEvent(e) {
     allDay: !e.start.time,
     endTime: e.end && e.end.date === e.start.date ? e.end.time : null,
     location: e.location || '',
+    url,
+    // Church Center registration pages get a clearer label than a bare link.
+    linkLabel: /\/registrations?\//i.test(url) ? 'Register' : 'Details',
     ms: e.start.ms,
   };
 }
