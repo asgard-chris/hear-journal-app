@@ -8,7 +8,7 @@
 //        remove  { id }                      facilitator / admin only (soft delete)
 //        restore { id }                      facilitator / admin only
 //        flag    { id }                      any man in the group
-const { httpError, notion, queryAll, toRich, readProp, schema, readToken, handler, loadUser, canModerate, isAdmin, roomsFor, OPEN_GROUP, ALL_GROUPS } = require('./_lib');
+const { httpError, notion, queryAll, toRich, readProp, schema, readToken, handler, loadUser, canModerate, isAdmin, roomsFor, roomIdsFor, loadRoster, OPEN_GROUP, ALL_GROUPS } = require('./_lib');
 
 const NOTION_ID = /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i;
 const MAX_BODY = 4000;
@@ -72,7 +72,10 @@ module.exports = handler(async (req) => {
   const s = await schema();
   const postsId = await board(s);
   const me = await loadUser(uid);
-  if (!me.group) throw httpError(403, 'You’re not in a small group yet. Ask your facilitator to add you.');
+  // Every man is in Open Discussion. A small group, if he is in one, is a second room.
+  const roster = await loadRoster();
+  const myRooms = roomIdsFor(me, roster);
+  const roomLabel = (id) => (roomsFor(me, roster).find((r) => r.id === id) || {}).name || id;
 
   if (req.method === 'GET') {
     const challenge = String((req.query && req.query.challenge) || LEGACY_CHALLENGE);
@@ -96,7 +99,7 @@ module.exports = handler(async (req) => {
       const rows = (await queryAll(postsId, { property: 'Week', number: { equals: week } }))
         .filter((p) => ((readProp(p, 'Challenge') || '').trim() || LEGACY_CHALLENGE) === challenge);
       const live = rows.map(toPost).filter((p) => p.status !== 'Removed');
-      const mine = live.filter((p) => p.announcement || roomsFor(me).includes(p.group));
+      const mine = live.filter((p) => p.announcement || myRooms.includes(p.group));
       const notes = mine.filter((p) => p.announcement).sort((a, b) => b.created - a.created);
       return {
         posts: mine.length,
@@ -107,7 +110,7 @@ module.exports = handler(async (req) => {
       };
     }
     const room = String((req.query && req.query.room) || OPEN_GROUP);
-    if (!roomsFor(me).includes(room)) throw httpError(403, 'That isn’t one of your groups.');
+    if (!myRooms.includes(room)) throw httpError(403, 'That isn’t one of your groups.');
     const pages = await queryAll(postsId, {
       and: [
         { property: 'Week', number: { equals: week } },
@@ -124,7 +127,7 @@ module.exports = handler(async (req) => {
     return {
       posts: visible.map((p) => (p.status === 'Removed' && p.memberKey === me.key && !canModerate(me)
         ? { ...p, body: '', videoUrl: '' } : p)),
-      me: { key: me.key, name: me.name, group: me.group, rooms: roomsFor(me), canModerate: canModerate(me), isAdmin: isAdmin(me) },
+      me: { key: me.key, name: me.name, rooms: roomsFor(me, roster), canModerate: canModerate(me), isAdmin: isAdmin(me) },
       room,
       challenge,
     };
@@ -142,15 +145,15 @@ module.exports = handler(async (req) => {
     const announce = !!req.body.announcement;
     if (announce && !isAdmin(me)) throw httpError(403, 'Only a pastor or admin can post to every group.');
     let room = announce ? ALL_GROUPS : String(req.body.room || OPEN_GROUP);
-    if (!announce && !roomsFor(me).includes(room)) throw httpError(403, 'You can post to Open Discussion or your own small group.');
+    if (!announce && !myRooms.includes(room)) throw httpError(403, 'You can post to Open Discussion or your own small group.');
 
     if (parentId) {
       const { post: parent } = await getPost(s, parentId);
       if (parent.announcement) {
         if (!parent.allowReplies) throw httpError(403, 'This announcement is read-only.');
         // Replies to a church-wide message stay inside the man's own room
-        room = roomsFor(me).includes(String(req.body.room || '')) ? String(req.body.room) : me.group;
-      } else if (!roomsFor(me).includes(parent.group)) {
+        room = myRooms.includes(String(req.body.room || '')) ? String(req.body.room) : OPEN_GROUP;
+      } else if (!myRooms.includes(parent.group)) {
         throw httpError(403, 'That post isn’t in one of your groups.');
       } else {
         room = parent.group;
@@ -159,7 +162,8 @@ module.exports = handler(async (req) => {
     const page = await notion('/pages', 'POST', {
       parent: { database_id: postsId },
       properties: {
-        [s.postsTitle]: { title: toRich(`${announce ? 'ANNOUNCEMENT' : room} · Week ${week} · ${me.name}`) },
+        // Readable in Notion: the room's name, not the facilitator key that identifies it
+        [s.postsTitle]: { title: toRich(`${announce ? 'ANNOUNCEMENT' : roomLabel(room)} · Week ${week} · ${me.name}`) },
         'Member Key': { rich_text: toRich(me.key) },
         'Display Name': { rich_text: toRich(me.name) },
         Group: { rich_text: toRich(room) },
@@ -179,7 +183,7 @@ module.exports = handler(async (req) => {
   }
 
   const { post } = await getPost(s, req.body && req.body.id);
-  if (!post.announcement && !roomsFor(me).includes(post.group) && !isAdmin(me)) throw httpError(403, 'That post isn’t in one of your groups.');
+  if (!post.announcement && !myRooms.includes(post.group) && !isAdmin(me)) throw httpError(403, 'That post isn’t in one of your groups.');
   const mine = post.memberKey === me.key;
 
   if (action === 'edit') {

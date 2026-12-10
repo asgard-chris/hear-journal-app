@@ -3,11 +3,14 @@ const crypto = require('crypto');
 
 const NOTION_VERSION = '2022-06-28';
 
-// The rooms. OPEN_GROUP is where everyone starts; add small groups to this list as they form.
+// The rooms. OPEN_GROUP is where every man starts and nobody is ever removed from.
 const OPEN_GROUP = 'Open Discussion';
-// One room for now. Add small groups to this list when they're ready.
-const GROUPS = [OPEN_GROUP];
+// A small group IS a facilitator. Give a man the Facilitator role and he has a group;
+// take it away and the group goes with it. So a group's id is the facilitator's member
+// key, which is stable even if he changes his display name or his group's label.
+const GROUPS = [OPEN_GROUP]; // kept for the open room; real groups are read from the Users table
 const ALL_GROUPS = 'ALL'; // church-wide announcements from a pastor or admin
+const FACILITATOR_ROLES = ['facilitator']; // roles that own a group of their own
 const MAX_ATTEMPTS = 5;
 const LOCK_MINUTES = 15;
 const SESSION_DAYS = 180;
@@ -133,8 +136,11 @@ async function schema() {
   // Users also carry small-group assignment (set by hand in Notion) and the
   // church site the man attends (chosen by him at sign-up).
   const addUsers2 = {};
+  // Small Group holds the member key of the man's facilitator (blank = not in a group yet).
   if (!users.properties['Small Group']) addUsers2['Small Group'] = { rich_text: {} };
   if (!users.properties.Site) addUsers2.Site = { rich_text: {} };
+  // A facilitator's own description of when and where his group meets. He edits it in the app.
+  if (!users.properties['Group Label']) addUsers2['Group Label'] = { rich_text: {} };
   if (Object.keys(addUsers2).length) users = await notion(`/databases/${usersId}`, 'PATCH', { properties: addUsers2 });
 
   // Message board is optional: it only exists when NOTION_POSTS_DB is configured
@@ -192,32 +198,90 @@ async function schema() {
   return schemaCache;
 }
 
+function roleOf(page, s) {
+  const raw = String(
+    (s && s.user.role && readProp(page, s.user.role))
+    || (page.properties.Role && page.properties.Role.select && page.properties.Role.select.name)
+    || '',
+  );
+  return raw.toLowerCase();
+}
+
 // Who is this signed-in man? Read fresh so group and role changes take effect right away.
 async function loadUser(uid) {
   const s = await schema();
   const page = await notion(`/pages/${uid}`);
-  const roleRaw = String((s.user.role && readProp(page, s.user.role)) || (page.properties.Role && page.properties.Role.select && page.properties.Role.select.name) || '');
   return {
     id: page.id,
     key: readProp(page, 'Member Key') || '',
     name: readProp(page, s.user.title) || '',
-    group: (() => {
-      const g = (readProp(page, 'Small Group') || '').trim();
-      return GROUPS.includes(g) ? g : OPEN_GROUP; // unknown or blank falls back to the open room
-    })(),
-    role: roleRaw.toLowerCase(),
+    // The facilitator's member key, or '' if he hasn't been put in a group yet.
+    groupKey: (readProp(page, 'Small Group') || '').trim(),
+    // His own group's label, if he is himself a facilitator.
+    groupLabel: (readProp(page, 'Group Label') || '').trim(),
+    role: roleOf(page, s),
   };
 }
 
 const canModerate = (u) => u.role === 'facilitator' || u.role === 'admin' || u.role === 'leader' || u.role === 'pastor';
 const isAdmin = (u) => u.role === 'admin' || u.role === 'pastor';
+const isFacilitator = (u) => FACILITATOR_ROLES.includes(u.role);
 
-// Which rooms may this man post into?
-function roomsFor(u) {
-  const rooms = [OPEN_GROUP];
-  if (u.group && u.group !== OPEN_GROUP && GROUPS.includes(u.group)) rooms.push(u.group);
+// ---------- the brotherhood roster
+// One read of the Users table serves both the Leaders screen and room resolution.
+// Short-lived cache: an assignment busts it, and a stale read self-corrects in 30s.
+let rosterCache = null;
+let rosterAt = 0;
+const ROSTER_TTL_MS = 30 * 1000;
+
+function bustRoster() { rosterCache = null; rosterAt = 0; }
+
+async function loadRoster() {
+  if (rosterCache && Date.now() - rosterAt < ROSTER_TTL_MS) return rosterCache;
+  const s = await schema();
+  const pages = await queryAll(s.usersId);
+  const men = pages.map((p) => ({
+    id: p.id,
+    key: (readProp(p, 'Member Key') || '').trim(),
+    name: (readProp(p, s.user.title) || '').trim(),
+    site: (readProp(p, 'Site') || '').trim(),
+    groupKey: (readProp(p, 'Small Group') || '').trim(),
+    label: (readProp(p, 'Group Label') || '').trim(),
+    role: roleOf(p, s),
+  })).filter((m) => m.key);
+  const groups = men
+    .filter((m) => isFacilitator(m))
+    .map((f) => ({
+      key: f.key,
+      facilitator: f.name,
+      label: f.label,
+      name: f.label || (f.name ? `${f.name}’s group` : 'Small group'),
+      members: men.filter((m) => m.groupKey === f.key).map((m) => ({ key: m.key, name: m.name, site: m.site })),
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  rosterCache = { men, groups };
+  rosterAt = Date.now();
+  return rosterCache;
+}
+
+// The group a man belongs to, resolved against the live list of facilitators.
+// A group whose facilitator lost the role simply stops existing, and the man
+// falls back to the open room without anything having to be cleaned up.
+function groupOf(u, roster) {
+  if (!u.groupKey) return null;
+  return (roster.groups || []).find((g) => g.key === u.groupKey) || null;
+}
+
+// Which rooms may this man post into? Open Discussion always, plus his own group.
+// Pass the roster so this stays synchronous at the call sites.
+function roomsFor(u, roster) {
+  const rooms = [{ id: OPEN_GROUP, name: OPEN_GROUP }];
+  const g = roster ? groupOf(u, roster) : null;
+  if (g) rooms.push({ id: g.key, name: g.name });
   return rooms;
 }
+
+function roomIdsFor(u, roster) { return roomsFor(u, roster).map((r) => r.id); }
 
 // ---------- member keys: random, not derived from name or email
 const KEY_ALPHABET = 'ABCDEFGHJKMNPQRSTVWXYZ23456789';
@@ -317,5 +381,7 @@ function handler(fn) {
 module.exports = {
   MAX_ATTEMPTS, LOCK_MINUTES, env, httpError, notion, queryAll, toRich, fromRich, readProp,
   schema, hashPin, checkPin, signToken, readToken, handler, newMemberKey, seal, unseal, encKey,
-  loadUser, canModerate, isAdmin, roomsFor, fromRich, GROUPS, OPEN_GROUP, ALL_GROUPS,
+  loadUser, canModerate, isAdmin, isFacilitator, roomsFor, roomIdsFor, fromRich,
+  loadRoster, bustRoster, groupOf, roleOf,
+  GROUPS, OPEN_GROUP, ALL_GROUPS, FACILITATOR_ROLES,
 };

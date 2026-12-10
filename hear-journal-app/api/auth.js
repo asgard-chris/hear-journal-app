@@ -3,19 +3,39 @@
 //   { action: 'signin', email, pin, name? }         -> { token, user }
 const {
   MAX_ATTEMPTS, LOCK_MINUTES, httpError, notion, queryAll, toRich, readProp,
-  schema, hashPin, checkPin, signToken, handler, newMemberKey, canModerate, readToken, GROUPS, OPEN_GROUP,
+  schema, hashPin, checkPin, signToken, handler, newMemberKey, canModerate, readToken,
+  loadRoster, isFacilitator, OPEN_GROUP,
 } = require('./_lib');
 
-// What the app needs to know about a man beyond his name
-function profileOf(s, page, name, email) {
+// What the app needs to know about a man beyond his name.
+// `group` is the group he belongs to, resolved against the live list of
+// facilitators: null when nobody has put him in one yet. A group whose
+// facilitator has lost the role simply stops existing, and he reads as
+// unassigned without anything having to be tidied up in Notion.
+function profileOf(s, page, name, email, roster) {
   const roleRaw = String((s.user.role && readProp(page, s.user.role))
     || (page && page.properties.Role && page.properties.Role.select && page.properties.Role.select.name) || '');
-  const raw = String((page ? readProp(page, 'Small Group') : '') || '').trim();
-  const group = GROUPS.includes(raw) ? raw : OPEN_GROUP; // a retired or unknown group falls back to the open room
   const role = roleRaw.toLowerCase();
+  const groupKey = String((page ? readProp(page, 'Small Group') : '') || '').trim();
+  const groups = (roster && roster.groups) || [];
+  const mine = groupKey ? groups.find((g) => g.key === groupKey) : null;
+  const leads = isFacilitator({ role }) ? groups.find((g) => g.key === (readProp(page, 'Member Key') || '').trim()) : null;
+  const shown = leads || mine;
   const siteRaw = String((page ? readProp(page, 'Site') : '') || '').trim();
   const site = SITES.includes(siteRaw) ? siteRaw : '';
-  return { name, email, group, role, site, canModerate: canModerate({ role }), groups: GROUPS, sites: SITES };
+  return {
+    name,
+    email,
+    role,
+    site,
+    canModerate: canModerate({ role }),
+    leadsGroup: !!leads,
+    group: shown
+      ? { key: shown.key, name: shown.name, label: shown.label, facilitator: shown.facilitator, size: shown.members.length }
+      : null,
+    rooms: [{ id: OPEN_GROUP, name: OPEN_GROUP }].concat(mine ? [{ id: mine.key, name: mine.name }] : []),
+    sites: SITES,
+  };
 }
 
 // The church sites. Blank means the man hasn't been asked yet, which is what
@@ -39,12 +59,9 @@ module.exports = handler(async (req) => {
     const s1 = await schema();
     const props = {};
     const newName = String((req.body && req.body.name) || '').trim().slice(0, 60);
-    const newGroup = String((req.body && req.body.group) || '').trim();
     if (newName) props[s1.user.title] = { title: toRich(newName) };
-    if (newGroup) {
-      if (!GROUPS.includes(newGroup)) throw httpError(400, 'Pick one of the listed groups.');
-      props['Small Group'] = { rich_text: toRich(newGroup) };
-    }
+    // Small groups are assigned by a facilitator or admin on the Leaders screen,
+    // never chosen here, so a man can't move himself between groups.
     const newSite = String((req.body && req.body.site) || '').trim();
     if (newSite) {
       if (!SITES.includes(newSite)) throw httpError(400, 'Pick one of the listed sites.');
@@ -52,7 +69,7 @@ module.exports = handler(async (req) => {
     }
     if (!Object.keys(props).length) throw httpError(400, 'Nothing to change.');
     const page = await notion(`/pages/${uid}`, 'PATCH', { properties: props });
-    return { user: profileOf(s1, page, readProp(page, s1.user.title) || '', readProp(page, s1.user.email) || ''), board: !!s1.postsId };
+    return { user: profileOf(s1, page, readProp(page, s1.user.title) || '', readProp(page, s1.user.email) || '', await loadRoster()), board: !!s1.postsId };
   }
 
   // Refresh a signed-in man's profile: group and role can change in Notion at any time
@@ -61,7 +78,7 @@ module.exports = handler(async (req) => {
     const s0 = await schema();
     const page = await notion(`/pages/${uid}`);
     const displayName0 = readProp(page, s0.user.title) || '';
-    return { user: profileOf(s0, page, displayName0, readProp(page, s0.user.email) || ''), board: !!s0.postsId };
+    return { user: profileOf(s0, page, displayName0, readProp(page, s0.user.email) || '', await loadRoster()), board: !!s0.postsId };
   }
   const email = cleanEmail(req.body && req.body.email);
   if (!/^\S+@\S+\.\S+$/.test(email)) throw httpError(400, 'Enter a valid email.');
@@ -91,7 +108,7 @@ module.exports = handler(async (req) => {
     };
     if (s.user.joined) props[s.user.joined] = { date: { start: new Date().toISOString().slice(0, 10) } };
     const created = await notion('/pages', 'POST', { parent: { database_id: s.usersId }, properties: props });
-    return { token: signToken({ uid: created.id, key: memberKey }), user: profileOf(s, created, first, email), board: !!s.postsId };
+    return { token: signToken({ uid: created.id, key: memberKey }), user: profileOf(s, created, first, email, await loadRoster()), board: !!s.postsId };
   }
 
   const displayName = readProp(user, s.user.title) || String(name || '').trim() || email;
@@ -107,7 +124,7 @@ module.exports = handler(async (req) => {
     await notion(`/pages/${user.id}`, 'PATCH', {
       properties: { 'PIN Hash': { rich_text: toRich(hashPin(pin)) }, 'Failed PIN Attempts': { number: 0 }, 'PIN Locked Until': { date: null } },
     });
-    return { token: signToken({ uid: user.id, key: memberKey }), user: profileOf(s, user, displayName, email), board: !!s.postsId };
+    return { token: signToken({ uid: user.id, key: memberKey }), user: profileOf(s, user, displayName, email, await loadRoster()), board: !!s.postsId };
   }
 
   const lockedUntil = readProp(user, 'PIN Locked Until');
@@ -127,5 +144,5 @@ module.exports = handler(async (req) => {
   if (readProp(user, 'Failed PIN Attempts')) {
     await notion(`/pages/${user.id}`, 'PATCH', { properties: { 'Failed PIN Attempts': { number: 0 }, 'PIN Locked Until': { date: null } } });
   }
-  return { token: signToken({ uid: user.id, key: memberKey }), user: profileOf(s, user, displayName, email), board: !!s.postsId };
+  return { token: signToken({ uid: user.id, key: memberKey }), user: profileOf(s, user, displayName, email, await loadRoster()), board: !!s.postsId };
 });
