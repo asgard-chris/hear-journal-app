@@ -370,22 +370,27 @@ function WeekCard({ ch, w, count, isCurrent, translation, onJournal, step, onSte
         </div>
       )}
 
+      {/* On a phone iOS hands any RightNow Media content link to their app —
+          every content path is claimed, so there is no way to keep a man in the
+          browser. The link therefore goes straight to the session, which is
+          right whenever their app is working, and the note below covers the two
+          ways it fails: no Heritage access at all, or an app that can't see it. */}
       {has('video') && w.video && (
         <div style={{ marginBottom: 16 }}>
-          <a className="btn btn-ghost" href={w.video.watch || w.video.url} target="_blank" rel="noreferrer"
+          <a className="btn btn-ghost" href={w.video.url} target="_blank" rel="noreferrer"
             style={{ display: 'block', textAlign: 'center', textDecoration: 'none' }}>
             ▶ Watch {w.video.label}
           </a>
-          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, marginTop: 7, flexWrap: 'wrap' }}>
-            <a className="muted" href={w.video.url} target="_blank" rel="noreferrer" style={{ fontSize: 13 }}>
-              Open in the RightNow Media app
-            </a>
+          <p className="muted" style={{ fontSize: 13, marginTop: 7, lineHeight: 1.45 }}>
+            {/* the path is not a link — only the Heritage link below is copper */}
+            Won’t play? In the RightNow Media app, <strong style={{ color: 'var(--paper)', fontWeight: 600 }}>Profile → Accounts</strong> should
+            list Heritage Church.{ch.rnmInvite ? ' ' : ''}
             {ch.rnmInvite && (
-              <a className="copper" href={ch.rnmInvite} target="_blank" rel="noreferrer" style={{ fontSize: 13 }}>
-                Need access? Set it up through Heritage
+              <a className="copper" href={ch.rnmInvite} target="_blank" rel="noreferrer">
+                Set up your free Heritage access
               </a>
             )}
-          </div>
+          </p>
         </div>
       )}
 
