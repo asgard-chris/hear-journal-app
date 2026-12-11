@@ -13,15 +13,10 @@ export const RNM_INVITE = 'https://app.rightnowmedia.org/en/user/heritagechurch'
 export const RNM_SERIES_ID = '225914';
 const SERIES = `https://app.rightnowmedia.org/en/content/details/${RNM_SERIES_ID}`;
 
-// `watch` goes through our own page, which hands off to RightNow Media in the
-// browser. Linking to app.rightnowmedia.org directly makes iOS give the tap to
-// the RightNow Media app, and a man with no session there lands in a
-// subscription sales funnel with no way back. `url` keeps the direct link for
-// the men who do want the app.
-const session = (id) => ({
-  url: `${SERIES}?session=${id}`,
-  watch: `/watch.html?c=${RNM_SERIES_ID}&s=${id}`,
-});
+// Straight to the session. An attempt to route men through our own page first,
+// to keep them in the browser, was tried and removed: iOS claims every
+// RightNow Media content path for their app and hands the tap over regardless.
+const session = (id) => ({ url: `${SERIES}?session=${id}` });
 
 // n is the session's number in the study; the trailer has none.
 const video = (n, id, mins) => ({
