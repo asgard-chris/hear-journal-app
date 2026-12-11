@@ -371,10 +371,22 @@ function WeekCard({ ch, w, count, isCurrent, translation, onJournal, step, onSte
       )}
 
       {has('video') && w.video && (
-        <a className="btn btn-ghost" href={w.video.url} target="_blank" rel="noreferrer"
-          style={{ display: 'block', textAlign: 'center', textDecoration: 'none', marginBottom: 16 }}>
-          ▶ Watch {w.video.label}
-        </a>
+        <div style={{ marginBottom: 16 }}>
+          <a className="btn btn-ghost" href={w.video.watch || w.video.url} target="_blank" rel="noreferrer"
+            style={{ display: 'block', textAlign: 'center', textDecoration: 'none' }}>
+            ▶ Watch {w.video.label}
+          </a>
+          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, marginTop: 7, flexWrap: 'wrap' }}>
+            <a className="muted" href={w.video.url} target="_blank" rel="noreferrer" style={{ fontSize: 13 }}>
+              Open in the RightNow Media app
+            </a>
+            {ch.rnmInvite && (
+              <a className="copper" href={ch.rnmInvite} target="_blank" rel="noreferrer" style={{ fontSize: 13 }}>
+                Need access? Set it up through Heritage
+              </a>
+            )}
+          </div>
+        </div>
       )}
 
       {has('step') && w.step && (
@@ -1241,6 +1253,7 @@ export default function HEARJournal() {
   // =========================================================================
   if (view === 'plan') {
     let lastPhase = '';
+    const notStartedPlan = challengeStatus(challenge, today) === 'upcoming';
     return (
       <div className="shell">
         <button className="btn btn-ghost btn-small" onClick={goHome}>Back</button>
@@ -1250,6 +1263,22 @@ export default function HEARJournal() {
           A week is checked off when you journal {goalFor(challenge, numberedWeeks(challenge)[0]) > 1 ? 'at least twice' : 'at least once'}.
         </p>
         <div style={{ marginBottom: 18 }}><ProgressBar entries={entries} today={today} ch={challenge} /></div>
+
+        {challenge.rnmInvite && (
+          <div className="panel-framed" style={{ padding: '14px 16px', marginBottom: 16 }}>
+            <div className="display display-rust" style={{ fontSize: 22 }}>
+              {notStartedPlan ? 'Before we start' : 'Watching the videos'}
+            </div>
+            <p style={{ fontSize: 15, marginTop: 4 }}>
+              Every week of {challenge.title} has a short video on RightNow Media. Every Heritage man
+              gets it free through the church{notStartedPlan ? ' — worth setting up now so you’re ready.' : '.'}
+            </p>
+            <a className="btn btn-ghost btn-small" href={challenge.rnmInvite} target="_blank" rel="noreferrer"
+              style={{ width: 'auto', marginTop: 10, display: 'inline-block', textDecoration: 'none' }}>
+              Set up your Heritage access
+            </a>
+          </div>
+        )}
 
         <GroupStrip user={user}
           onManage={() => setView('leaders')}
