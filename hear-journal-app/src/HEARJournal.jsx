@@ -50,6 +50,16 @@ function parsePassage(text) {
   return { code, bookLabel, chapters };
 }
 
+// The four roles the app acts on, as they're shown on screen. A man's role
+// comes back lowercased from the server; anything we don't know shows nothing
+// rather than guessing at a label.
+const ROLE_LABELS = {
+  pastor: 'Pastor', admin: 'Admin', leader: 'Leader', facilitator: 'Facilitator',
+};
+function roleLabel(role) {
+  return ROLE_LABELS[String(role || '').toLowerCase()] || '';
+}
+
 // ---------------------------------------------------------------------------
 // Dates (local time, never UTC)
 // ---------------------------------------------------------------------------
@@ -684,7 +694,11 @@ function GroupBoard({ challengeId, week, token, onAuthFail, room, setRoom, onSee
 
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', margin: '8px 0 6px' }}>
         <h2 className="display" style={{ fontSize: 30 }}>{roomName}</h2>
-        {state.me.canModerate && <span className="label copper" style={{ fontSize: 13 }}>{state.me.isAdmin ? 'Admin' : 'Facilitator'}</span>}
+        {state.me.canModerate && (
+          <span className="label copper" style={{ fontSize: 13 }}>
+            {roleLabel(state.me.role) || (state.me.isAdmin ? 'Admin' : 'Facilitator')}
+          </span>
+        )}
       </div>
       <p className="muted" style={{ fontSize: 14, marginBottom: 14 }}>One verse you highlighted, one action you took. Week {week}.</p>
 
@@ -772,10 +786,12 @@ export default function HEARJournal() {
 
   const translation = (user && user.translation) || 'ESV';
   const boardOn = !!(user && user.board);
-  // Who sees the Leaders tile: a facilitator (his own group) or a pastor/admin (all of them).
+  // Who sees the Leaders tile: a facilitator (his own group), or a leader,
+  // pastor or admin (all of them, plus the men nobody has placed yet).
   // Same test the roster endpoint uses. Gating the tile on the group resolving
   // meant a facilitator could end up with no tile and no explanation.
-  const leadsAnything = !!(user && (user.role === 'facilitator' || user.role === 'admin' || user.role === 'pastor'));
+  const LEADERS_TILE_ROLES = ['facilitator', 'leader', 'pastor', 'admin'];
+  const leadsAnything = !!(user && LEADERS_TILE_ROLES.includes(user.role));
   const today = todayLocal();
   // Which challenge the man is looking at. Defaults to whatever is running,
   // or the next one coming up, and he can switch to any of them.
