@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   CHALLENGES, challengeById, defaultChallenge, numberedWeeks, weekByNumber,
-  weekForDate as weekOf, currentWeekNumber, statusLabel, bookFor,
+  weekForDate as weekOf, currentWeekNumber, statusLabel, challengeStatus, bookFor,
 } from './challenges';
 
 // ---------------------------------------------------------------------------
@@ -370,11 +370,28 @@ function WeekCard({ ch, w, count, isCurrent, translation, onJournal, step, onSte
         </div>
       )}
 
+      {/* On a phone iOS hands any RightNow Media content link to their app —
+          every content path is claimed, so there is no way to keep a man in the
+          browser. The link therefore goes straight to the session, which is
+          right whenever their app is working, and the note below covers the two
+          ways it fails: no Heritage access at all, or an app that can't see it. */}
       {has('video') && w.video && (
-        <a className="btn btn-ghost" href={w.video.url} target="_blank" rel="noreferrer"
-          style={{ display: 'block', textAlign: 'center', textDecoration: 'none', marginBottom: 16 }}>
-          ▶ Watch {w.video.label}
-        </a>
+        <div style={{ marginBottom: 16 }}>
+          <a className="btn btn-ghost" href={w.video.url} target="_blank" rel="noreferrer"
+            style={{ display: 'block', textAlign: 'center', textDecoration: 'none' }}>
+            ▶ Watch {w.video.label}
+          </a>
+          <p className="muted" style={{ fontSize: 13, marginTop: 7, lineHeight: 1.45 }}>
+            {/* the path is not a link — only the Heritage link below is copper */}
+            Won’t play? In the RightNow Media app, <strong style={{ color: 'var(--paper)', fontWeight: 600 }}>Profile → Accounts</strong> should
+            list Heritage Church.{ch.rnmInvite ? ' ' : ''}
+            {ch.rnmInvite && (
+              <a className="copper" href={ch.rnmInvite} target="_blank" rel="noreferrer">
+                Set up your free Heritage access
+              </a>
+            )}
+          </p>
+        </div>
       )}
 
       {has('step') && w.step && (
@@ -756,13 +773,18 @@ export default function HEARJournal() {
   const translation = (user && user.translation) || 'ESV';
   const boardOn = !!(user && user.board);
   // Who sees the Leaders tile: a facilitator (his own group) or a pastor/admin (all of them).
-  const leadsAnything = !!(user && (user.leadsGroup || user.role === 'admin' || user.role === 'pastor'));
+  // Same test the roster endpoint uses. Gating the tile on the group resolving
+  // meant a facilitator could end up with no tile and no explanation.
+  const leadsAnything = !!(user && (user.role === 'facilitator' || user.role === 'admin' || user.role === 'pastor'));
   const today = todayLocal();
   // Which challenge the man is looking at. Defaults to whatever is running,
   // or the next one coming up, and he can switch to any of them.
   const challenge = challengeById(user && user.challengeId) || defaultChallenge(today);
   const thisWeek = weekOf(challenge, today);
   const thisWeekNo = currentWeekNumber(challenge, today);
+  // Jonah is the default from the day James ends, two months before it starts.
+  // Everything is readable; nothing should look like it is under way.
+  const notStarted = challengeStatus(challenge, today) === 'upcoming';
   const stepFor = (chId, weekNo) => steps.find((x) => x.challenge === chId && Number(x.week) === Number(weekNo)) || null;
   const token = user && user.token;
   const email = user && user.email;
@@ -777,15 +799,20 @@ export default function HEARJournal() {
     window.scrollTo(0, 0);
   }, [view]);
 
-  // Site was added after these men signed up, so ask each one once.
+  // Two things were asked for after these men signed up: their site, and a
+  // fuller name. The original form asked only for a first name, which is why
+  // the roster is full of men called Chris. Ask each man once, together.
   useEffect(() => {
     if (!user || !user.token) return;
-    if (user.site || !Array.isArray(user.sites) || !user.sites.length) return;
-    if (readJSON(`hear:siteAsked:${String(user.email).toLowerCase()}`, false)) return;
-    writeJSON(`hear:siteAsked:${String(user.email).toLowerCase()}`, true);
+    const needsSite = !user.site && Array.isArray(user.sites) && user.sites.length > 0;
+    const needsName = !String(user.name || '').trim().includes(' ');
+    if (!needsSite && !needsName) return;
+    const slot = `hear:profileAsked:${String(user.email).toLowerCase()}`;
+    if (readJSON(slot, false)) return;
+    writeJSON(slot, true);
     setView('needSite');
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user && user.site, user && user.sites]);
+  }, [user && user.site, user && user.sites, user && user.name]);
 
   // A man doesn't put himself in a group — a facilitator does, without his
   // involvement. So the first time the app sees him in a different group, it
@@ -1231,6 +1258,7 @@ export default function HEARJournal() {
   // =========================================================================
   if (view === 'plan') {
     let lastPhase = '';
+    const notStartedPlan = challengeStatus(challenge, today) === 'upcoming';
     return (
       <div className="shell">
         <button className="btn btn-ghost btn-small" onClick={goHome}>Back</button>
@@ -1240,6 +1268,22 @@ export default function HEARJournal() {
           A week is checked off when you journal {goalFor(challenge, numberedWeeks(challenge)[0]) > 1 ? 'at least twice' : 'at least once'}.
         </p>
         <div style={{ marginBottom: 18 }}><ProgressBar entries={entries} today={today} ch={challenge} /></div>
+
+        {challenge.rnmInvite && (
+          <div className="panel-framed" style={{ padding: '14px 16px', marginBottom: 16 }}>
+            <div className="display display-rust" style={{ fontSize: 22 }}>
+              {notStartedPlan ? 'Before we start' : 'Watching the videos'}
+            </div>
+            <p style={{ fontSize: 15, marginTop: 4 }}>
+              Every week of {challenge.title} has a short video on RightNow Media. Every Heritage man
+              gets it free through the church{notStartedPlan ? ' — worth setting up now so you’re ready.' : '.'}
+            </p>
+            <a className="btn btn-ghost btn-small" href={challenge.rnmInvite} target="_blank" rel="noreferrer"
+              style={{ width: 'auto', marginTop: 10, display: 'inline-block', textDecoration: 'none' }}>
+              Set up your Heritage access
+            </a>
+          </div>
+        )}
 
         <GroupStrip user={user}
           onManage={() => setView('leaders')}
@@ -1318,7 +1362,7 @@ export default function HEARJournal() {
         {toast}
         <button className="btn btn-ghost btn-small" onClick={goHome}>Back</button>
         <h1 className="display" style={{ fontSize: 48, margin: '22px 0 4px' }}>Challenges</h1>
-        <p className="muted" style={{ marginBottom: 20 }}>Everything the Brotherhood has walked through. Past challenges stay open — keep journaling in one, or start the next.</p>
+        <p className="muted" style={{ marginBottom: 20 }}>Every challenge the Brotherhood has walked through, and the one coming up. They all stay open — keep journaling in any of them.</p>
         {CHALLENGES.map((c) => {
           const weeks = numberedWeeks(c);
           const done = weeks.filter((w) => weekStatus(entries, w, today, c).key === 'done').length;
@@ -1448,20 +1492,42 @@ export default function HEARJournal() {
       )}
 
       <>
-          {/* The band: where he is this week, and one tap into today's entry. */}
+          {/* The band: where he is this week, and one tap into today's entry.
+              A challenge that hasn't started yet says so instead — men can read
+              every week of it, but nothing here pretends it is running. */}
           <div className="panel" style={{ padding: '13px 14px', marginBottom: 14 }}>
-            <button style={{ width: '100%', background: 'none', border: 0, padding: 0, font: 'inherit', textAlign: 'left', cursor: 'pointer' }}
-              onClick={() => (thisWeekNo ? openWeek(thisWeekNo) : setView('plan'))}>
-              <span style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8, marginBottom: 7 }}>
-                <span className="label copper" style={{ fontSize: 13 }}>
-                  {thisWeek && thisWeek.pause ? thisWeek.theme : `Week ${thisWeek.week} · ${thisWeek.passage}`}
-                </span>
-                <span className="muted" style={{ fontSize: 13 }}>{doneWeeks} of {numberedWeeks(challenge).length} done</span>
-              </span>
-              <ProgressBar entries={entries} today={today} ch={challenge} compact />
-            </button>
-            {thisWeek && !thisWeek.pause && (
-              <button className="btn btn-primary" style={{ marginTop: 11 }} onClick={() => startNew(thisWeek.week)}>Write today’s entry</button>
+            {notStarted ? (
+              <>
+                <button style={{ width: '100%', background: 'none', border: 0, padding: 0, font: 'inherit', textAlign: 'left', cursor: 'pointer' }}
+                  onClick={() => setView('plan')}>
+                  <span className="label copper" style={{ fontSize: 13, display: 'block', marginBottom: 4 }}>
+                    Coming up · {challenge.title}
+                  </span>
+                  <span className="display" style={{ fontSize: 22, display: 'block', lineHeight: 1.05 }}>
+                    Starts {formatDate(challenge.start, { month: 'long', day: 'numeric' })}
+                  </span>
+                  <span className="muted" style={{ fontSize: 13 }}>
+                    {numberedWeeks(challenge).length} weeks · read any of them now
+                  </span>
+                </button>
+                <button className="btn btn-ghost" style={{ marginTop: 11 }} onClick={() => setView('plan')}>Look inside</button>
+              </>
+            ) : (
+              <>
+                <button style={{ width: '100%', background: 'none', border: 0, padding: 0, font: 'inherit', textAlign: 'left', cursor: 'pointer' }}
+                  onClick={() => (thisWeekNo ? openWeek(thisWeekNo) : setView('plan'))}>
+                  <span style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8, marginBottom: 7 }}>
+                    <span className="label copper" style={{ fontSize: 13 }}>
+                      {thisWeek && thisWeek.pause ? thisWeek.theme : `Week ${thisWeek.week} · ${thisWeek.passage}`}
+                    </span>
+                    <span className="muted" style={{ fontSize: 13 }}>{doneWeeks} of {numberedWeeks(challenge).length} done</span>
+                  </span>
+                  <ProgressBar entries={entries} today={today} ch={challenge} compact />
+                </button>
+                {thisWeek && !thisWeek.pause && (
+                  <button className="btn btn-primary" style={{ marginTop: 11 }} onClick={() => startNew(thisWeek.week)}>Write today’s entry</button>
+                )}
+              </>
             )}
           </div>
 
@@ -1478,7 +1544,7 @@ export default function HEARJournal() {
             </button>
 
             <button className="panel" style={{ padding: 15, height: 140, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', alignItems: 'flex-start', textAlign: 'left', cursor: 'pointer' }}
-              onClick={() => startNew(thisWeek && !thisWeek.pause ? thisWeek.week : undefined)}>
+              onClick={() => startNew(!notStarted && thisWeek && !thisWeek.pause ? thisWeek.week : undefined)}>
               <span className="copper" style={{ display: 'flex' }}><TileIcon d={ICON_PEN} /></span>
               <span className="display" style={{ fontSize: 23, lineHeight: 0.98 }}>H.E.A.R.<br />Journal</span>
             </button>
@@ -1500,7 +1566,7 @@ export default function HEARJournal() {
               <button className="panel" style={{ padding: 15, height: 140, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', alignItems: 'flex-start', textAlign: 'left', cursor: 'pointer' }}
                 onClick={() => setView('challenges')}>
                 <span className="copper" style={{ display: 'flex' }}><TileIcon d={ICON_STACK} /></span>
-                <span className="display" style={{ fontSize: 23, lineHeight: 0.98 }}>Past<br />Challenges</span>
+                <span className="display" style={{ fontSize: 23, lineHeight: 0.98 }}>All<br />Challenges</span>
               </button>
             )}
 
@@ -1720,6 +1786,7 @@ function GroupStrip({ user, onOpenBoard, onManage }) {
               {user.leadsGroup
                 ? `You lead it · ${g.size} ${g.size === 1 ? 'man' : 'men'}`
                 : `Led by ${g.facilitator || 'your facilitator'}`}
+              {g.meets ? ` · ${g.meets}` : ''}
             </span>
           </>
         ) : (
@@ -1742,6 +1809,25 @@ function GroupStrip({ user, onOpenBoard, onManage }) {
 //
 // Names and sites only. Nothing here reaches any man's journal.
 // ---------------------------------------------------------------------------
+// "3 days ago" reads faster than a date when you're scanning for who's drifting.
+function seenLabel(ymd) {
+  if (!ymd) return 'not seen yet';
+  const d = Math.round((Date.parse(`${todayLocal()}T00:00:00`) - Date.parse(`${ymd}T00:00:00`)) / 86400000);
+  if (Number.isNaN(d)) return 'not seen yet';
+  if (d <= 0) return 'today';
+  if (d === 1) return 'yesterday';
+  if (d < 7) return `${d} days ago`;
+  if (d < 14) return 'last week';
+  if (d < 60) return `${Math.round(d / 7)} weeks ago`;
+  return `${Math.round(d / 30)} months ago`;
+}
+
+// Men who have drifted are the ones worth noticing, so say so in copper.
+function SeenTag({ ymd }) {
+  const stale = !ymd || (Date.parse(`${todayLocal()}T00:00:00`) - Date.parse(`${ymd}T00:00:00`)) / 86400000 >= 14;
+  return <span className={stale ? 'copper' : 'muted'} style={{ fontSize: 13 }}>{seenLabel(ymd)}</span>;
+}
+
 function LeadersScreen({ token, onBack, onAuthFail, onChanged }) {
   const [state, setState] = useState({ loading: true, error: '', data: null });
   const [picking, setPicking] = useState(null); // groupKey we're adding to
@@ -1787,10 +1873,10 @@ function LeadersScreen({ token, onBack, onAuthFail, onChanged }) {
     }
   };
 
-  const saveLabel = async (groupKey, label) => {
+  const saveLabel = async (groupKey, name, meets) => {
     setBusyKey(`label:${groupKey}`);
     try {
-      await api('roster', { method: 'POST', body: { action: 'label', groupKey, label }, token });
+      await api('roster', { method: 'POST', body: { action: 'label', groupKey, name, meets }, token });
       setFlash('Group details saved.');
       await load();
       if (onChanged) onChanged();
@@ -1836,7 +1922,10 @@ function LeadersScreen({ token, onBack, onAuthFail, onChanged }) {
             <button key={m.key} className="panel entry-card" style={{ padding: '11px 13px', textAlign: 'left' }}
               disabled={busyKey === m.key} onClick={() => assign(m.key, groupKey, m.name, m.groupName)}>
               <span style={{ display: 'flex', justifyContent: 'space-between', gap: 10, alignItems: 'baseline' }}>
-                <span>{m.name || m.key}{m.site ? <span className="muted" style={{ fontSize: 13 }}> · {m.site}</span> : null}</span>
+                <span>
+                  {m.name || m.key}{m.site ? <span className="muted" style={{ fontSize: 13 }}> · {m.site}</span> : null}
+                  <br /><SeenTag ymd={m.lastSeen} />
+                </span>
                 {m.groupName
                   ? <span className="muted" style={{ fontSize: 13 }}>in {m.groupName}</span>
                   : <span className="copper" style={{ fontSize: 13 }}>Add</span>}
@@ -1871,10 +1960,13 @@ function LeadersScreen({ token, onBack, onAuthFail, onChanged }) {
             : (
               <>
                 <p className="muted" style={{ fontSize: 14, margin: '4px 0 10px' }}>These men will drift if nobody picks them up.</p>
-                <div style={{ display: 'grid', gap: 6 }}>
+                <div style={{ display: 'grid', gap: 7 }}>
                   {unassigned.map((m) => (
-                    <div key={m.key} style={{ fontSize: 15 }}>
-                      {m.name || m.key}{m.site ? <span className="muted" style={{ fontSize: 13 }}> · {m.site}</span> : null}
+                    <div key={m.key} style={{ display: 'flex', justifyContent: 'space-between', gap: 10, alignItems: 'baseline', fontSize: 15 }}>
+                      <span style={{ flex: 1, minWidth: 0 }}>
+                        {m.name || m.key}{m.site ? <span className="muted" style={{ fontSize: 13 }}> · {m.site}</span> : null}
+                      </span>
+                      <SeenTag ymd={m.lastSeen} />
                     </div>
                   ))}
                 </div>
@@ -1891,29 +1983,48 @@ function LeadersScreen({ token, onBack, onAuthFail, onChanged }) {
         const isMine = g.key === me.myGroupKey;
         const canEdit = me.isAdmin || isMine;
         const editing = labelDraft && labelDraft.key === g.key;
+        const lim = g.limits || { name: 30, meets: 50 };
         return (
           <div key={g.key} style={{ marginBottom: 26 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 10 }}>
               <h2 className="display" style={{ fontSize: 28 }}>{g.name}</h2>
               <span className="muted" style={{ fontSize: 13, flex: 'none' }}>{g.members.length} {g.members.length === 1 ? 'man' : 'men'}</span>
             </div>
-            <p className="muted" style={{ fontSize: 14, marginBottom: 10 }}>
+            <p className="muted" style={{ fontSize: 14, marginBottom: g.meets ? 2 : 10 }}>
               Led by {g.facilitator}{isMine ? ' (you)' : ''}
             </p>
+            {g.meets && <p className="copper" style={{ fontSize: 14, marginBottom: 10 }}>{g.meets}</p>}
 
             {canEdit && (editing ? (
-              <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
-                <input className="field" style={{ flex: 1 }} maxLength={80} value={labelDraft.value} autoFocus
-                  onChange={(e) => setLabelDraft({ key: g.key, value: e.target.value })}
-                  placeholder="Tuesdays 6:30pm · my place" />
-                <button className="btn btn-primary btn-small" style={{ width: 'auto' }} disabled={busyKey === `label:${g.key}`}
-                  onClick={() => saveLabel(g.key, labelDraft.value)}>Save</button>
-                <button className="btn btn-ghost btn-small" style={{ width: 'auto' }} onClick={() => setLabelDraft(null)}>Cancel</button>
+              <div style={{ display: 'grid', gap: 8, marginBottom: 12 }}>
+                <label>
+                  <span className="label" style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <span>Group name</span>
+                    <span className="muted" style={{ fontSize: 12 }}>{labelDraft.name.length}/{lim.name}</span>
+                  </span>
+                  <input className="field" style={{ marginTop: 4 }} maxLength={lim.name} value={labelDraft.name} autoFocus
+                    onChange={(e) => setLabelDraft({ ...labelDraft, name: e.target.value })}
+                    placeholder={`${g.facilitator}’s group`} />
+                </label>
+                <label>
+                  <span className="label" style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <span>When and where you meet</span>
+                    <span className="muted" style={{ fontSize: 12 }}>{labelDraft.meets.length}/{lim.meets}</span>
+                  </span>
+                  <input className="field" style={{ marginTop: 4 }} maxLength={lim.meets} value={labelDraft.meets}
+                    onChange={(e) => setLabelDraft({ ...labelDraft, meets: e.target.value })}
+                    placeholder="Tuesdays 6:30pm · my place" />
+                </label>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button className="btn btn-primary btn-small" style={{ width: 'auto' }} disabled={busyKey === `label:${g.key}`}
+                    onClick={() => saveLabel(g.key, labelDraft.name, labelDraft.meets)}>Save</button>
+                  <button className="btn btn-ghost btn-small" style={{ width: 'auto' }} onClick={() => setLabelDraft(null)}>Cancel</button>
+                </div>
               </div>
             ) : (
               <button className="btn btn-ghost btn-small" style={{ width: 'auto', marginBottom: 12 }}
-                onClick={() => setLabelDraft({ key: g.key, value: g.label || '' })}>
-                {g.label ? 'Edit when and where' : 'Say when and where you meet'}
+                onClick={() => setLabelDraft({ key: g.key, name: g.groupName || '', meets: g.meets || '' })}>
+                {g.groupName || g.meets ? 'Edit name and meeting details' : 'Name this group and say when you meet'}
               </button>
             ))}
 
@@ -1923,6 +2034,7 @@ function LeadersScreen({ token, onBack, onAuthFail, onChanged }) {
                 <div key={m.key} className="panel" style={{ padding: '11px 13px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
                   <span style={{ flex: 1, minWidth: 0, fontSize: 15 }}>
                     {m.name || m.key}{m.site ? <span className="muted" style={{ fontSize: 13 }}> · {m.site}</span> : null}
+                    <br /><SeenTag ymd={m.lastSeen} />
                   </span>
                   {canEdit && (
                     <button className="btn btn-ghost btn-small btn-danger" style={{ width: 'auto', flex: 'none' }} disabled={busyKey === m.key}
@@ -1952,6 +2064,9 @@ function ProfileScreen({ user, token, onDone, askSite }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const group = user.group || null;
+  const needsName = !String(user.name || '').trim().includes(' ');
+  const needsSite = !user.site;
+  const asks = (needsName ? 1 : 0) + (needsSite ? 1 : 0);
   const sites = user.sites && user.sites.length ? user.sites : ['Barrington', 'Lake Zurich', 'Round Lake', 'n/a'];
 
   const save = async () => {
@@ -1970,10 +2085,13 @@ function ProfileScreen({ user, token, onDone, askSite }) {
   return (
     <div className="shell">
       <button className="btn btn-ghost btn-small" onClick={() => onDone(null)}>Back</button>
-      <h1 className="display" style={{ fontSize: 44, margin: '22px 0 4px' }}>{askSite ? 'One quick thing' : 'Your details'}</h1>
+      <h1 className="display" style={{ fontSize: 44, margin: '22px 0 4px' }}>{askSite ? (asks > 1 ? 'Two quick things' : 'One quick thing') : 'Your details'}</h1>
       <p className="muted" style={{ marginBottom: 24 }}>
         {askSite
-          ? 'We’ve added church sites so you see the Men’s events near you. Pick yours and you’re set.'
+          ? [
+            needsName && 'Adding your last initial helps your facilitator find you in the list.',
+            needsSite && 'Your site means you see the Men’s events near you.',
+          ].filter(Boolean).join(' ')
           : 'Your journal stays private either way. This is only how you appear on the group board.'}
       </p>
 
@@ -1981,7 +2099,7 @@ function ProfileScreen({ user, token, onDone, askSite }) {
         <label>
           <span className="label">Name on your posts</span>
           <input className="field" style={{ marginTop: 6 }} value={name} onChange={(e) => setName(e.target.value)} placeholder="Chris G." />
-          <span className="muted" style={{ fontSize: 14 }}>First name and last initial works well — there’s more than one Mike.</span>
+          <span className="muted" style={{ fontSize: 14 }}>First name and last initial — there’s more than one Mike, and it’s how your facilitator finds you in the list.</span>
         </label>
 
         <div>
@@ -1992,6 +2110,7 @@ function ProfileScreen({ user, token, onDone, askSite }) {
               {user.leadsGroup
                 ? <p className="muted" style={{ fontSize: 14, marginTop: 4 }}>You lead this group — {group.size} {group.size === 1 ? 'man' : 'men'}. Manage it from Leaders on the home screen.</p>
                 : <p className="muted" style={{ fontSize: 14, marginTop: 4 }}>Led by {group.facilitator || 'your facilitator'}. You can post here and in Open Discussion.</p>}
+              {group.meets && <p className="copper" style={{ fontSize: 14, marginTop: 4 }}>{group.meets}</p>}
             </div>
           ) : (
             <p className="muted" style={{ fontSize: 14, marginTop: 8 }}>
@@ -2022,7 +2141,7 @@ function ProfileScreen({ user, token, onDone, askSite }) {
 }
 
 // ---------------------------------------------------------------------------
-// Welcome + sign in: the Field Guide cover is the hero
+// Welcome + sign in: the Brotherhood logo is the hero
 // ---------------------------------------------------------------------------
 function PinInput({ id, value, onChange, autoFocus }) {
   return (
@@ -2043,8 +2162,6 @@ function PinInput({ id, value, onChange, autoFocus }) {
 }
 
 function Welcome({ initialEmail, onSignedIn }) {
-  // The cover of whatever challenge is running, or coming up next.
-  const hero = defaultChallenge(todayLocal());
   const [step, setStep] = useState('email'); // email | pin | create
   const [email, setEmail] = useState(initialEmail || '');
   const [name, setName] = useState('');
@@ -2082,7 +2199,7 @@ function Welcome({ initialEmail, onSignedIn }) {
 
   const submitCreate = (ev) => {
     ev.preventDefault();
-    if (!name.trim()) { setError('Enter your first name.'); return; }
+    if (!name.trim()) { setError('Enter your name.'); return; }
     if (pin.length !== 4) { setError('Choose a 4-digit PIN.'); return; }
     if (pin !== pin2) { setError('The two PINs don’t match.'); return; }
     run(async () => {
@@ -2093,12 +2210,12 @@ function Welcome({ initialEmail, onSignedIn }) {
 
   return (
     <div style={{ minHeight: '100vh' }}>
-      <div style={{ maxWidth: 520, margin: '0 auto', position: 'relative' }}>
-        <img src={hero.cover} alt={`Heritage Brotherhood. ${hero.tagline} The Book of ${hero.title}.`} style={{ width: '100%', display: 'block' }} />
-        <div style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 120, background: 'linear-gradient(transparent, var(--ink))' }} />
+      {/* The Brotherhood, not whichever challenge happens to be running. */}
+      <div style={{ maxWidth: 520, margin: '0 auto', display: 'flex', justifyContent: 'center', padding: '56px 24px 20px' }}>
+        <Logo size={150} />
       </div>
       <div className="shell" style={{ paddingTop: 8, maxWidth: 520 }}>
-        <div className="ruled tracked" style={{ fontSize: 14, marginBottom: 18 }}>Heritage Brotherhood · H.E.A.R. Journal</div>
+        <div className="ruled tracked" style={{ fontSize: 14, marginBottom: 18 }}>Heritage Brotherhood</div>
 
         {step === 'email' && (
           <form onSubmit={submitEmail} noValidate style={{ display: 'grid', gap: 14 }}>
@@ -2129,8 +2246,9 @@ function Welcome({ initialEmail, onSignedIn }) {
           <form onSubmit={submitCreate} noValidate style={{ display: 'grid', gap: 14 }}>
             <p className="muted" style={{ fontSize: 15 }}>Setting up {email}</p>
             <label>
-              <span className="label">First name</span>
-              <input className="field" style={{ marginTop: 6 }} autoComplete="given-name" value={name} onChange={(e) => setName(e.target.value)} />
+              <span className="label">Your name</span>
+              <input className="field" style={{ marginTop: 6 }} autoComplete="name" placeholder="Chris G." value={name} onChange={(e) => setName(e.target.value)} />
+              <span className="muted" style={{ fontSize: 14 }}>First name and last initial — there’s more than one Mike, and it’s how your facilitator finds you.</span>
             </label>
             <label htmlFor="newpin">
               <span className="label">Choose a 4-digit PIN</span>
@@ -2147,7 +2265,6 @@ function Welcome({ initialEmail, onSignedIn }) {
           </form>
         )}
 
-        <p className="muted" style={{ fontSize: 14, textAlign: 'center', marginTop: 22 }}>Sept 20 – Dec 5, 2026 · Heritage Church Brotherhood</p>
       </div>
     </div>
   );
