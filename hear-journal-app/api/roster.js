@@ -34,7 +34,7 @@ module.exports = handler(async (req) => {
   const me = await loadUser(uid);
   const admin = isAdmin(me);
   const facilitator = isFacilitator(me);
-  if (!admin && !facilitator) throw httpError(403, 'The Leaders screen is for facilitators, pastors and admins.');
+  if (!admin && !facilitator) throw httpError(403, 'The Leaders screen is for facilitators, leaders, pastors and admins.');
 
   const roster = await loadRoster();
   const groupByKey = (k) => roster.groups.find((g) => g.key === k) || null;

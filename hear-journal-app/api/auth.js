@@ -4,7 +4,7 @@
 const {
   MAX_ATTEMPTS, LOCK_MINUTES, httpError, notion, queryAll, toRich, readProp,
   schema, hashPin, checkPin, signToken, handler, newMemberKey, canModerate, readToken,
-  loadRoster, isFacilitator, touchLastSeen, OPEN_GROUP,
+  loadRoster, isFacilitator, touchLastSeen, OPEN_GROUP, roleOf,
 } = require('./_lib');
 
 // What the app needs to know about a man beyond his name.
@@ -13,9 +13,9 @@ const {
 // facilitator has lost the role simply stops existing, and he reads as
 // unassigned without anything having to be tidied up in Notion.
 function profileOf(s, page, name, email, roster) {
-  const roleRaw = String((s.user.role && readProp(page, s.user.role))
-    || (page && page.properties.Role && page.properties.Role.select && page.properties.Role.select.name) || '');
-  const role = roleRaw.toLowerCase();
+  // One place decides what a man's role is — see roleOf in _lib.js. This used
+  // to carry its own copy of the logic, which is how the two could drift.
+  const role = roleOf(page, s);
   const groupKey = String((page ? readProp(page, 'Small Group') : '') || '').trim();
   const groups = (roster && roster.groups) || [];
   const mine = groupKey ? groups.find((g) => g.key === groupKey) : null;

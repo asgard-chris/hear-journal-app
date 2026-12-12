@@ -86,6 +86,11 @@ function readProp(page, name) {
     case 'email': return p.email;
     case 'date': return p.date ? p.date.start : null;
     case 'relation': return (p.relation || []).map((r) => r.id);
+    // Notion's three "pick from a list" types. Without these a Role select read
+    // back as undefined, and a man with a role got none — silently, with no error.
+    case 'select': return p.select ? p.select.name : '';
+    case 'status': return p.status ? p.status.name : '';
+    case 'multi_select': return (p.multi_select || []).map((o) => o.name).join(', ');
     default: return undefined;
   }
 }
@@ -229,13 +234,26 @@ async function touchLastSeen(page) {
   }
 }
 
+// Roles the app acts on, strongest first. A man carrying more than one
+// (a multi-select) is treated as the strongest he holds.
+// Strongest first: the three oversight roles outrank a facilitator, who sees
+// only his own group.
+const KNOWN_ROLES = ['pastor', 'admin', 'leader', 'facilitator'];
+
 function roleOf(page, s) {
+  if (!page || !page.properties) return '';
   const raw = String(
-    (s && s.user.role && readProp(page, s.user.role))
+    (s && s.user && s.user.role && readProp(page, s.user.role))
+    // Named exactly 'Role' and a select: the old path, kept so nothing that
+    // worked before can stop working.
     || (page.properties.Role && page.properties.Role.select && page.properties.Role.select.name)
     || '',
-  );
-  return raw.toLowerCase();
+  ).toLowerCase();
+  // A multi-select arrives as 'admin, facilitator'. Take the strongest role
+  // present rather than the first one Notion happens to list.
+  const parts = raw.split(',').map((t) => t.trim()).filter(Boolean);
+  if (parts.length < 2) return parts[0] || '';
+  return KNOWN_ROLES.find((r) => parts.includes(r)) || parts[0];
 }
 
 // Who is this signed-in man? Read fresh so group and role changes take effect right away.
@@ -253,7 +271,10 @@ async function loadUser(uid) {
 }
 
 const canModerate = (u) => u.role === 'facilitator' || u.role === 'admin' || u.role === 'leader' || u.role === 'pastor';
-const isAdmin = (u) => u.role === 'admin' || u.role === 'pastor';
+// Church-wide oversight: every group, plus the men nobody has placed yet.
+// A facilitator sees only his own group — see isFacilitator.
+const OVERSIGHT_ROLES = ['pastor', 'admin', 'leader'];
+const isAdmin = (u) => OVERSIGHT_ROLES.includes(u.role);
 const isFacilitator = (u) => FACILITATOR_ROLES.includes(u.role);
 
 // ---------- the brotherhood roster

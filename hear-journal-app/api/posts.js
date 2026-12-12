@@ -127,7 +127,10 @@ module.exports = handler(async (req) => {
     return {
       posts: visible.map((p) => (p.status === 'Removed' && p.memberKey === me.key && !canModerate(me)
         ? { ...p, body: '', videoUrl: '' } : p)),
-      me: { key: me.key, name: me.name, rooms: roomsFor(me, roster), canModerate: canModerate(me), isAdmin: isAdmin(me) },
+      me: {
+        key: me.key, name: me.name, role: me.role, rooms: roomsFor(me, roster),
+        canModerate: canModerate(me), isAdmin: isAdmin(me),
+      },
       room,
       challenge,
     };
